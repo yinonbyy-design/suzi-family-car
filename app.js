@@ -20,8 +20,15 @@ function lsLoad() { try { return JSON.parse(localStorage.getItem(LS_KEY) || "[]"
 function lsSave() { localStorage.setItem(LS_KEY, JSON.stringify(reservations)); }
 
 async function sbFetch(path, options = {}) {
-  const res = await fetch(`${CFG.SUPABASE_URL}/rest/v1/${path}`, {
+  // Timeout so a blocked/slow connection (e.g. Samsung Internet tracking
+  // protection) never leaves the app stuck on "טוען…"
+  const controller = ("AbortController" in window) ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  let res;
+  try {
+    res = await fetch(`${CFG.SUPABASE_URL}/rest/v1/${path}`, {
     ...options,
+    signal: controller ? controller.signal : undefined,
     headers: {
       apikey: CFG.SUPABASE_ANON_KEY,
       Authorization: `Bearer ${CFG.SUPABASE_ANON_KEY}`,
@@ -29,7 +36,10 @@ async function sbFetch(path, options = {}) {
       Prefer: "return=representation",
       ...(options.headers || {}),
     },
-  });
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     const err = new Error(`Supabase ${res.status}: ${text.slice(0, 300)}`);
@@ -603,11 +613,15 @@ async function init() {
     banner.classList.remove("hidden");
     banner.textContent = "⚠️ מסד הנתונים לא מחובר: האפליקציה במצב מקומי לבדיקה בלבד, והשריונים נשמרים רק בטלפון הזה. כדי שכל המשפחה תראה אותם שריונים, מלאו SUPABASE_URL ו-SUPABASE_ANON_KEY בקובץ config.js (ראו README).";
   }
+  render();
   try {
-    await loadReservations();
+    try { await loadReservations(); }
+    catch (e1) { await new Promise((r) => setTimeout(r, 1000)); await loadReservations(); }
   } catch (e) {
     banner.classList.remove("hidden");
-    banner.textContent = "⚠️ לא הצלחנו לטעון שריונים מהמסד. ייתכן שעדיין צריך להריץ את supabase-schema.sql ב-Supabase כדי ליצור את הטבלה. (" + e.message + ")";
+    banner.innerHTML = "⚠️ לא הצלחנו לטעון שריונים מהמסד. בדקו חיבור לאינטרנט ונסו שוב. אם זה קורה בדפדפן של סמסונג, כבו את חסימת המעקב (הגדרות הדפדפן ← פרטיות) או פתחו ב-Chrome. <button type=\"button\" id=\"retryLoad\" class=\"btn\">נסו שוב</button>";
+    const rb = $("retryLoad");
+    if (rb) rb.addEventListener("click", () => location.reload());
     reservations = [];
   }
   render();
