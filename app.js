@@ -3,7 +3,6 @@
 const CFG = window.SUZI_CONFIG || {};
 const PARTICIPANTS = ["אבא", "אמא", "רננה", "אלישיב", "איתי", "ינון"];
 const UNCHARGED = new Set(["אבא", "אמא"]);
-const PARTICIPANT_COLORS = { "אבא": "#0b5fa5", "אמא": "#c2185b", "רננה": "#7b1fa2", "אלישיב": "#2e7d32", "איתי": "#ef6c00", "ינון": "#00838f" };
 const PRICE_PER_KM = 0.5;
 const HOME = { label: "הרימון 6, נריה", lat: 31.9556897, lon: 35.1249119 };
 const hasDb = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
@@ -79,24 +78,10 @@ const fmtTime = (d) => new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minut
 const fmtMoney = (n) => "₪" + (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const SCREEN_ORDER = ["home", "calendar", "book", "list", "accounts"];
-let currentScreen = "home";
 function showScreen(name) {
-  const dir = SCREEN_ORDER.indexOf(name) >= SCREEN_ORDER.indexOf(currentScreen) ? 1 : -1;
-  document.documentElement.style.setProperty("--slide-from", (dir * 26) + "px");
-  currentScreen = name;
   document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
   window.scrollTo({ top: 0 });
-}
-
-let toastTimer = null;
-function showToast(msg) {
-  const el = $("toast");
-  el.textContent = msg;
-  el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 3400);
 }
 document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
 $("quickBook").addEventListener("click", () => showScreen("book"));
@@ -110,7 +95,7 @@ function resCard(r, withActions) {
   if (r.via_highway6) meta.push(`דרך כביש 6 · אגרה משוערת ${fmtMoney(+r.toll || 0)}`);
   if (!UNCHARGED.has(r.participant) && r.cost != null) meta.push(`חיוב ${fmtMoney(+r.cost)}${r.paid ? " · שולם ✓" : ""}`);
   return `<div class="res-card">
-    <div class="res-head"><span class="res-who"><span class="who-dot" style="background:${PARTICIPANT_COLORS[r.participant] || "#888"}"></span>${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
+    <div class="res-head"><span class="res-who">${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
     ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)}</div>` : ""}
     ${meta.length ? `<div class="res-meta">${esc(meta.join(" · "))}</div>` : ""}
     ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
@@ -144,12 +129,7 @@ function render() {
   const all = [...reservations].sort((a, b) => new Date(b.starts_at) - new Date(a.starts_at));
   $("allList").innerHTML = all.length ? all.map((r) => resCard(r, true)).join("") : `<div class="empty">עדיין אין שריונים.</div>`;
   renderAccounts();
-  renderCalendar();
-  bindResActions(document);
-}
-
-function bindResActions(scope) {
-  scope.querySelectorAll("[data-act]").forEach((btn) => btn.addEventListener("click", async () => {
+  document.querySelectorAll("[data-act]").forEach((btn) => btn.addEventListener("click", async () => {
     const r = reservations.find((x) => String(x.id) === btn.dataset.id);
     if (!r) return;
     try {
@@ -188,109 +168,6 @@ function renderAccounts() {
       render();
     } catch (e) { alert("הפעולה נכשלה.\n" + e.message); }
   }));
-}
-
-
-/* ---------- לוח שנה חודשי ---------- */
-const localIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-let calCursor = startOfDay(new Date()); calCursor.setDate(1);
-let selectedDayIso = localIso(new Date());
-
-function maxBookingDate() {
-  const d = new Date(); d.setMonth(d.getMonth() + 1);
-  return startOfDay(d);
-}
-function reservationsOnDay(dayDate) {
-  const dayStart = startOfDay(dayDate);
-  const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
-  return reservations.filter((r) => new Date(r.starts_at) < dayEnd && new Date(r.ends_at) > dayStart);
-}
-
-function renderCalendar(direction = 0) {
-  const grid = $("calGrid");
-  if (!grid) return;
-  const today = startOfDay(new Date());
-  const maxDate = maxBookingDate();
-  const year = calCursor.getFullYear(), month = calCursor.getMonth();
-  $("calTitle").textContent = new Intl.DateTimeFormat("he-IL", { month: "long", year: "numeric" }).format(calCursor);
-  // ניווט: לא לפני החודש הנוכחי ולא מעבר לחודש של תאריך השריון האחרון (חודש קדימה)
-  $("calPrev").disabled = year === today.getFullYear() && month === today.getMonth();
-  $("calNext").disabled = year === maxDate.getFullYear() && month === maxDate.getMonth();
-
-  const firstDow = new Date(year, month, 1).getDay(); // 0 = יום ראשון
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const cells = [];
-  for (let i = 0; i < 42; i++) {
-    const dayNum = i - firstDow + 1;
-    const date = new Date(year, month, dayNum);
-    const iso = localIso(date);
-    const dayRes = reservationsOnDay(date);
-    const classes = ["cal-day"];
-    if (dayNum < 1 || dayNum > daysInMonth) classes.push("other-month");
-    if (date < today) classes.push("past");
-    if (iso === localIso(today)) classes.push("today");
-    if (iso === selectedDayIso) classes.push("selected");
-    if (dayRes.length) classes.push("has-res");
-    const chips = dayRes.slice(0, 2).map((r) =>
-      `<span class="cal-res" style="background:${PARTICIPANT_COLORS[r.participant] || "#888"}">${esc(r.participant)}</span>`).join("")
-      + (dayRes.length > 2 ? `<span class="cal-res more">+${dayRes.length - 2}</span>` : "");
-    cells.push(`<button type="button" class="${classes.join(" ")}" data-day="${iso}" aria-label="${esc(fmtDate(date))}"><span class="day-num">${date.getDate()}</span>${chips}</button>`);
-  }
-  grid.innerHTML = cells.join("");
-  grid.classList.remove("slide-next", "slide-prev");
-  if (direction !== 0) {
-    void grid.offsetWidth; // הפעלה מחדש של האנימציה
-    grid.classList.add(direction > 0 ? "slide-next" : "slide-prev");
-  }
-  grid.querySelectorAll(".cal-day").forEach((cell) => cell.addEventListener("click", () => {
-    selectedDayIso = cell.dataset.day;
-    const d = new Date(selectedDayIso + "T12:00:00");
-    if (d.getMonth() !== month || d.getFullYear() !== year) {
-      calCursor = new Date(d.getFullYear(), d.getMonth(), 1);
-    }
-    renderCalendar();
-    bindResActions($("calDayPanel"));
-    openDaySheet();
-  }));
-
-  $("calLegend").innerHTML = PARTICIPANTS.map((p) =>
-    `<span><span class="who-dot" style="background:${PARTICIPANT_COLORS[p]}"></span>${p}</span>`).join("");
-
-  // פאנל היום הנבחר
-  const selDate = new Date(selectedDayIso + "T12:00:00");
-  const selRes = reservationsOnDay(selDate);
-  const canBook = selDate >= today && selDate <= maxDate;
-  $("calDayPanel").innerHTML = `
-    <div class="cal-day-title">${esc(fmtDate(selDate))}${selectedDayIso === localIso(today) ? " · היום" : ""}</div>
-    ${selRes.length
-      ? `<div class="list">${selRes.map((r) => resCard(r, true)).join("")}</div>`
-      : `<div class="muted" style="margin-bottom:12px">אין שריונים ביום הזה. סוזי פנויה ✅</div>`}
-    ${canBook
-      ? `<button type="button" id="calBookBtn" class="btn primary">+ שריון ליום הזה</button>`
-      : `<div class="muted small">${selDate < today ? "היום הזה כבר עבר." : "אפשר לשריין עד חודש קדימה."}</div>`}`;
-  const bookBtn = $("calBookBtn");
-  if (bookBtn) bookBtn.addEventListener("click", () => {
-    $("dateInput").value = selectedDayIso;
-    closeDaySheet();
-    showScreen("book");
-  });
-}
-
-function openDaySheet() { $("daySheetWrap").classList.remove("hidden"); }
-function closeDaySheet() { $("daySheetWrap").classList.add("hidden"); }
-
-function initCalendar() {
-  $("daySheetClose").addEventListener("click", closeDaySheet);
-  $("daySheetBackdrop").addEventListener("click", closeDaySheet);
-  $("calPrev").addEventListener("click", () => {
-    calCursor = new Date(calCursor.getFullYear(), calCursor.getMonth() - 1, 1);
-    renderCalendar(-1); bindResActions($("calDayPanel"));
-  });
-  $("calNext").addEventListener("click", () => {
-    calCursor = new Date(calCursor.getFullYear(), calCursor.getMonth() + 1, 1);
-    renderCalendar(1); bindResActions($("calDayPanel"));
-  });
 }
 
 /* ---------- חיפוש יעדים כמו בוויז ---------- */
@@ -402,12 +279,11 @@ $("destInput").addEventListener("input", (e) => {
   const box = $("suggestions"), msg = $("searchMsg");
   clearTimeout(searchTimer);
   if (q.length < 2) { box.classList.add("hidden"); msg.textContent = ""; return; }
-  msg.textContent = "מחפש…"; msg.classList.add("loading-pulse");
+  msg.textContent = "מחפש…";
   const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
     const results = await searchPlaces(q);
     if (seq !== searchSeq) return;
-    msg.classList.remove("loading-pulse");
     if (!results.length) {
       box.classList.add("hidden");
       msg.textContent = "לא נמצא יעד כזה. נסו לכתוב את השם המלא, או להוסיף את שם היישוב/העיר.";
@@ -554,7 +430,7 @@ async function estimateRoute() {
   if (!chosenPlace) return;
   const panel = $("estimatePanel");
   panel.classList.remove("hidden");
-  panel.innerHTML = `<span class="spinner"></span>מחשב מסלול בדרכים מותרות…`;
+  panel.innerHTML = "מחשב מסלול בדרכים מותרות…";
   lastEstimate = null; updateCostPreview();
   const roundTrip = $("roundTrip").checked;
   const out = await bestRoute(HOME, chosenPlace, viaHighway6);
@@ -704,7 +580,7 @@ async function saveBooking() {
     reservations.sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
     render();
     showScreen("home");
-    showToast(`השריון נשמר ✅\n${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
+    alert(`השריון נשמר ✅\n${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
   } catch (e) {
     if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
       showBookError("סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. השריון לא נשמר.");
@@ -722,7 +598,6 @@ async function saveBooking() {
 /* ---------- אתחול ---------- */
 async function init() {
   initForm();
-  initCalendar();
   const banner = $("dbBanner");
   if (!hasDb) {
     banner.classList.remove("hidden");
