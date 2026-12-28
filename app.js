@@ -100,7 +100,7 @@ function loveBannerText(r, list) {
   } else {
     split = `הדלק של סוזי (${fmtMoney(fuel)}) מתחלק שווה בשווה ביניכם: ${fmtMoney(half)} לכל אחד`;
   }
-  return `❤️ נוסעים ביחד? ${who}. בצ׳רי הדלק בחינם, ו${split}. באהבה!`;
+  return `נוסעים ביחד? ${who}. בצ׳רי הדלק בחינם, ו${split}.`;
 }
 
 
@@ -203,7 +203,7 @@ function resCard(r, withActions) {
   const meta = [];
   if (r.km != null) meta.push(`${(+r.km).toFixed(1)} ק״מ${r.round_trip ? " (הלוך־חזור)" : ""}`);
   if (r.via_highway6) meta.push(`דרך כביש 6 · אגרה משוערת ${fmtMoney(+r.toll || 0)}`);
-  if (carOf(r) === "chery") meta.push("הדלק בחינם ❤️");
+  if (carOf(r) === "chery") meta.push("הדלק בחינם");
   const charge = cardCharge(r, reservations);
   if (!UNCHARGED.has(r.participant) && charge.amount > 0) meta.push(`חיוב ${fmtMoney(charge.amount)}${charge.paid ? " · שולם ✓" : ""}`);
   const love = loveBannerText(r, reservations);
@@ -635,8 +635,8 @@ function updateCostPreview() {
   }
   if (selectedCar === "chery") {
     el.textContent = toll > 0
-      ? `חיוב: ${fmtMoney(toll)} (בצ׳רי הדלק בחינם ❤️, רק אגרת כביש 6 משוערת)`
-      : `${km.toFixed(1)} ק״מ · בצ׳רי הדלק בחינם ❤️ אין חיוב`;
+      ? `חיוב: ${fmtMoney(toll)} (בצ׳רי הדלק בחינם, רק אגרת כביש 6 משוערת)`
+      : `${km.toFixed(1)} ק״מ · בצ׳רי הדלק בחינם אין חיוב`;
     return;
   }
   const cost = km * PRICE_PER_KM + toll;
