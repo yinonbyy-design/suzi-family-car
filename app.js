@@ -103,6 +103,66 @@ function loveBannerText(r, list) {
   return `נוסעים ביחד? ${who}. בצ׳רי הדלק בחינם, ו${split}.`;
 }
 
+/* SWAP-LOGIC-START */
+// טקסט ההחלטה: מה יקרה אם מחליפים רכבים בין שני השריונים החופפים.
+function swapDecisionText(r, list) {
+  const pair = pairFor(r, list);
+  if (!pair) return "";
+  const { suzi, chery } = pair;
+  const suziKm = +suzi.km || 0, cheryKm = +chery.km || 0;
+  // אחרי ההחלפה: בעל שריון סוזי עובר לצ׳רי, בעל שריון צ׳רי עובר לסוזי,
+  // והדלק מחושב לפי הקילומטרים של מי שייסע בסוזי אחרי ההחלפה.
+  const fuelAfter = cheryKm * PRICE_PER_KM;
+  const halfAfter = fuelAfter / 2;
+  let split;
+  if (UNCHARGED.has(suzi.participant) && UNCHARGED.has(chery.participant)) {
+    split = "אבא ואמא לא מחויבים, אז אף אחד לא משלם על הדלק";
+  } else if (UNCHARGED.has(chery.participant)) {
+    split = `${chery.participant} לא מחויב/ת, ו${suzi.participant} משלם/ת רק את החצי שלו/ה: ${fmtMoney(halfAfter)}`;
+  } else if (UNCHARGED.has(suzi.participant)) {
+    split = `${suzi.participant} לא מחויב/ת, ו${chery.participant} משלם/ת רק את החצי שלו/ה: ${fmtMoney(halfAfter)}`;
+  } else {
+    split = `הדלק של סוזי (${fmtMoney(fuelAfter)}) יתחלק שווה בשווה ביניכם: ${fmtMoney(halfAfter)} לכל אחד`;
+  }
+  return `מה החלטתם? אם תחליפו רכבים: ${suzi.participant} ייקח/תיקח את הצ׳רי (${suziKm.toFixed(1)} ק״מ) ו${chery.participant} ייקח/תיקח את סוזי (${cheryKm.toFixed(1)} ק״מ), ו${split}. אם לא תחליפו, הכול נשאר כמו ששריינתם.`;
+}
+function isSwapRpcMissing(e) {
+  return e && (e.status === 404 || /PGRST202|swap_cars|schema cache/i.test(e.body || e.message || ""));
+}
+const SWAP_MISSING_MSG = "החלפת הרכבים עדיין לא הותקנה במסד הנתונים: צריך להריץ את מיגרציית ה-SQL של החלפת הרכבים (swap_cars) ב-Supabase, ואז לנסות שוב. ההחלפה לא בוצעה.";
+// זרימת ההחלפה, עם deps מוזרקים כדי שאפשר יהיה לבדוק ב-Node עם mock.
+// deps: { requirePin(participant, opts), doSwap(pair), reload(), notify(msg) }
+async function swapCarsFlow(pair, deps) {
+  if (!pair) return false;
+  const { suzi, chery } = pair;
+  const owners = suzi.participant === chery.participant
+    ? [suzi.participant] : [suzi.participant, chery.participant];
+  for (let i = 0; i < owners.length; i++) {
+    const owner = owners[i];
+    const ok = await deps.requirePin(owner, {
+      title: `החלפת רכבים — הקוד של ${owner}`,
+      text: `כדי להחליף רכבים בין ${suzi.participant} ל${chery.participant} צריך את הסיסמאות של שניהם. הקישו את הקוד האישי של ${owner}${owners.length > 1 ? ` (${i + 1} מתוך ${owners.length})` : ""}.`,
+      wrongMessage: `קוד שגוי. להחלפת רכבים צריך את הקוד האישי של ${owner}. ההחלפה לא בוצעה.`,
+    });
+    if (!ok) return false;
+  }
+  try {
+    await deps.doSwap(pair);
+  } catch (e) {
+    if (isSwapRpcMissing(e)) deps.notify(SWAP_MISSING_MSG);
+    else if (e && (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || e.message || ""))) {
+      deps.notify("אי אפשר להחליף רכבים עכשיו כי ההחלפה מתנגשת עם שריון אחר של אותו רכב באותן שעות. דברו עם אבא כדי לתאם. ההחלפה לא בוצעה.");
+    } else {
+      deps.notify("החלפת הרכבים נכשלה. בדקו חיבור ונסו שוב. ההחלפה לא בוצעה.");
+    }
+    return false;
+  }
+  await deps.reload();
+  deps.notify(`הרכבים הוחלפו: ${suzi.participant} נוסע/ת בצ׳רי ו${chery.participant} נוסע/ת בסוזי. הדלק של סוזי מתחלק שווה בשווה ביניכם, והחשבונות עודכנו.`);
+  return true;
+}
+/* SWAP-LOGIC-END */
+
 
 let reservations = [];
 let selectedParticipant = null;
@@ -298,6 +358,38 @@ async function requirePinIfSet(participant, opts) {
   return requirePinIfSetFlow(participant, opts, pinApi, verifiedParticipants);
 }
 
+// החלפת רכבים בפועל בין שני שריונים חופפים (צ׳רי <-> סוזי).
+async function swapCars(r) {
+  const pair = pairFor(r, reservations);
+  if (!pair) return;
+  const { suzi, chery } = pair;
+  if (!confirm(`להחליף רכבים?\n${suzi.participant} ייקח/תיקח את הצ׳רי ו${chery.participant} ייקח/תיקח את סוזי.\nיידרשו הסיסמאות האישיות של שניהם.`)) return;
+  await swapCarsFlow(pair, {
+    requirePin,
+    doSwap: async (pr) => {
+      if (hasDb) {
+        // RPC אחד בתוך טרנזקציה, עם אילוץ חפיפה דחוי, כדי שההחלפה לא תתנגש בעצמה.
+        await sbFetch("rpc/swap_cars", {
+          method: "POST",
+          body: JSON.stringify({ p_id1: pr.suzi.id, p_id2: pr.chery.id }),
+        });
+      } else {
+        // מצב מקומי בלי מסד (בדיקה בלבד): מחליפים בזיכרון.
+        for (const [rec, car] of [[pr.suzi, "chery"], [pr.chery, "suzi"]]) {
+          const local = reservations.find((x) => String(x.id) === String(rec.id));
+          if (local) {
+            local.car = car;
+            local.cost = Math.round(nominalCost(car, local.participant, +local.km || 0, +local.toll || 0) * 100) / 100;
+          }
+        }
+        lsSave();
+      }
+    },
+    reload: async () => { await loadReservations(); render(); },
+    notify: (msg) => alert(msg),
+  });
+}
+
 /* מודאל הקוד */
 let pinModalResolve = null;
 function closePinModal(value) {
@@ -364,12 +456,13 @@ function resCard(r, withActions) {
   const charge = cardCharge(r, reservations);
   if (!UNCHARGED.has(r.participant) && charge.amount > 0) meta.push(`חיוב ${fmtMoney(charge.amount)}${charge.paid ? " · שולם ✓" : ""}`);
   const love = loveBannerText(r, reservations);
+  const decision = love ? swapDecisionText(r, reservations) : "";
   return `<div class="res-card">
     <div class="res-head"><span class="res-who"><span class="car-badge ${carOf(r)}">${CARS[carOf(r)].icon} ${carName(carOf(r))}</span>${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
     ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)}</div>` : ""}
     ${meta.length ? `<div class="res-meta">${esc(meta.join(" · "))}</div>` : ""}
     ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
-    ${love ? `<div class="love-banner">${esc(love)}</div>` : ""}
+    ${love ? `<div class="love-banner"><div>${esc(love)}</div><div class="swap-decision">${esc(decision)}</div><button class="swap-btn" data-act="swap" data-id="${esc(r.id)}">להחליף רכבים</button></div>` : ""}
     ${withActions ? `<div class="res-actions">
       ${reservationCharges(r, reservations).some((e) => e.participant === r.participant) ? `<button class="chip-btn ${r.paid ? "paid" : ""}" data-act="paid" data-id="${esc(r.id)}">${r.paid ? "שולם ✓" : "סימון כשולם"}</button>` : ""}
       <button class="chip-btn" data-act="edit" data-id="${esc(r.id)}">עריכה</button>
@@ -415,6 +508,9 @@ function render() {
         });
         if (!ok) return;
         startEdit(r);
+        return;
+      } else if (btn.dataset.act === "swap") {
+        await swapCars(r);
         return;
       } else if (btn.dataset.act === "delete") {
         const ok = await requirePin(r.participant, {
