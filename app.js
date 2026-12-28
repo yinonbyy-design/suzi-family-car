@@ -188,6 +188,163 @@ const fmtTime = (d) => new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minut
 const fmtMoney = (n) => "₪" + (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+
+/* ---------- קוד אישי לכל בן משפחה ---------- */
+// שריון חדש חופשי לכולם; עריכה ומחיקת שריון דורשות את הקוד האישי של בעל השריון.
+// הקוד נבדק ב-Supabase דרך RPC (has_pin/set_pin/verify_pin) ונשמר שם כ-hash בלבד.
+// כאן זוכרים רק מי כבר אומת בביקור הנוכחי (זיכרון בלבד, לא localStorage, ולא את הקוד עצמו).
+const verifiedParticipants = new Set();
+
+/* PIN-LOGIC-START */
+const PIN_RE = /^[0-9]{4,8}$/;
+function isValidPin(pin) { return typeof pin === "string" && PIN_RE.test(pin); }
+function isPinRpcMissing(e) {
+  return e && (e.status === 404 || /PGRST202|has_pin|set_pin|verify_pin|participant_pins|schema cache/i.test(e.body || e.message || ""));
+}
+const PIN_MISSING_MSG = "מערכת הקוד האישי עדיין לא הותקנה במסד הנתונים: צריך להריץ את מיגרציית ה-SQL של הקודים האישיים ב-Supabase, ואז לנסות שוב. הפעולה לא בוצעה.";
+// זרימת הקוד, עם api מוזרק כדי שאפשר יהיה לבדוק ב-Node עם mock.
+// api: { has(p), set(p,pin), verify(p,pin), ask({title,text,confirm,error}) -> pin|null, notify(msg) }
+// opts: { title, text, wrongMessage }
+async function requirePinFlow(participant, opts, api, verified) {
+  if (verified.has(participant)) return true;
+  let has;
+  try {
+    has = await api.has(participant);
+  } catch (e) {
+    api.notify(isPinRpcMissing(e) ? PIN_MISSING_MSG
+      : "לא הצלחנו לבדוק את הקוד האישי. בדקו חיבור ונסו שוב. הפעולה לא בוצעה.");
+    return false;
+  }
+  if (!has) {
+    // פעם ראשונה: בוחרים קוד, עם אימות חוזר במודאל.
+    const pin = await api.ask({
+      title: `בחירת קוד אישי ל${participant}`,
+      text: `זו הפעם הראשונה של ${participant}. בחרו קוד אישי של 4–8 ספרות וזכרו אותו: רק איתו יהיה אפשר לערוך ולמחוק שריונים של ${participant}. שריון חדש אפשר לעשות לכולם בלי קוד.`,
+      confirm: true, error: "",
+    });
+    if (pin == null) return false;
+    if (!isValidPin(pin)) { api.notify("הקוד חייב להיות 4–8 ספרות. הפעולה לא בוצעה."); return false; }
+    let created;
+    try {
+      created = await api.set(participant, pin);
+    } catch (e) {
+      api.notify(isPinRpcMissing(e) ? PIN_MISSING_MSG
+        : "שמירת הקוד נכשלה. בדקו חיבור ונסו שוב. הפעולה לא בוצעה.");
+      return false;
+    }
+    if (created) { verified.add(participant); return true; }
+    // מישהו בחר קוד בינתיים: עוברים לבדיקת קוד רגילה.
+    has = true;
+  }
+  // יש קוד: מבקשים אותו, עד 3 ניסיונות.
+  let error = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const pin = await api.ask({
+      title: opts.title,
+      text: opts.text,
+      confirm: false, error,
+    });
+    if (pin == null) return false;
+    let ok = false;
+    if (isValidPin(pin)) {
+      try {
+        ok = await api.verify(participant, pin);
+      } catch (e) {
+        api.notify(isPinRpcMissing(e) ? PIN_MISSING_MSG
+          : "בדיקת הקוד נכשלה. בדקו חיבור ונסו שוב. הפעולה לא בוצעה.");
+        return false;
+      }
+    }
+    if (ok) { verified.add(participant); return true; }
+    error = opts.wrongMessage;
+  }
+  api.notify(opts.wrongMessage);
+  return false;
+}
+// כמו requirePinFlow, אבל אם למשתתף עדיין אין קוד — לא חוסמים ולא מכריחים לבחור.
+// משמש כשמעבירים שריון בעריכה למשתתף אחר: דורשים את קודו רק אם כבר הגדיר.
+async function requirePinIfSetFlow(participant, opts, api, verified) {
+  if (verified.has(participant)) return true;
+  let has;
+  try {
+    has = await api.has(participant);
+  } catch (e) {
+    api.notify(isPinRpcMissing(e) ? PIN_MISSING_MSG
+      : "לא הצלחנו לבדוק את הקוד האישי. בדקו חיבור ונסו שוב. הפעולה לא בוצעה.");
+    return false;
+  }
+  if (!has) return true;
+  return requirePinFlow(participant, opts, api, verified);
+}
+/* PIN-LOGIC-END */
+
+async function pinRpc(name, args) {
+  return sbFetch(`rpc/${name}`, { method: "POST", body: JSON.stringify(args) });
+}
+const pinApi = {
+  has: (participant) => pinRpc("has_pin", { p_participant: participant }),
+  set: (participant, pin) => pinRpc("set_pin", { p_participant: participant, p_pin: pin }),
+  verify: (participant, pin) => pinRpc("verify_pin", { p_participant: participant, p_pin: pin }),
+  ask: askPinModal,
+  notify: (msg) => alert(msg),
+};
+// מחזיר true אם מותר להמשיך. במצב מקומי בלי מסד אין קודים (מצב בדיקה בלבד).
+async function requirePin(participant, opts) {
+  if (!hasDb) return true;
+  return requirePinFlow(participant, opts, pinApi, verifiedParticipants);
+}
+async function requirePinIfSet(participant, opts) {
+  if (!hasDb) return true;
+  return requirePinIfSetFlow(participant, opts, pinApi, verifiedParticipants);
+}
+
+/* מודאל הקוד */
+let pinModalResolve = null;
+function closePinModal(value) {
+  $("pinModal").classList.add("hidden");
+  $("pinInput").value = "";
+  $("pinConfirmInput").value = "";
+  const resolve = pinModalResolve;
+  pinModalResolve = null;
+  if (resolve) resolve(value);
+}
+function askPinModal(opts) {
+  return new Promise((resolve) => {
+    pinModalResolve = resolve;
+    $("pinTitle").textContent = opts.title;
+    $("pinText").textContent = opts.text;
+    $("pinConfirmBlock").classList.toggle("hidden", !opts.confirm);
+    const err = $("pinError");
+    err.textContent = opts.error || "";
+    err.classList.toggle("hidden", !opts.error);
+    $("pinInput").value = "";
+    $("pinConfirmInput").value = "";
+    $("pinModal").classList.remove("hidden");
+    setTimeout(() => $("pinInput").focus(), 50);
+  });
+}
+function pinModalError(msg) {
+  const err = $("pinError");
+  err.textContent = msg;
+  err.classList.remove("hidden");
+}
+$("pinOkBtn").addEventListener("click", () => {
+  const pin = $("pinInput").value.trim();
+  if (!isValidPin(pin)) return pinModalError("הקוד חייב להיות 4–8 ספרות.");
+  if (!$("pinConfirmBlock").classList.contains("hidden")
+      && $("pinConfirmInput").value.trim() !== pin) {
+    return pinModalError("הקודים לא זהים. הקישו את אותו קוד פעמיים.");
+  }
+  closePinModal(pin);
+});
+$("pinCancelBtn").addEventListener("click", () => closePinModal(null));
+$("pinModal").addEventListener("click", (e) => { if (e.target === $("pinModal")) closePinModal(null); });
+document.addEventListener("keydown", (e) => {
+  if ($("pinModal").classList.contains("hidden")) return;
+  if (e.key === "Escape") closePinModal(null);
+  if (e.key === "Enter") $("pinOkBtn").click();
+});
+
 function showScreen(name) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
@@ -251,9 +408,21 @@ function render() {
     if (!r) return;
     try {
       if (btn.dataset.act === "edit") {
+        const ok = await requirePin(r.participant, {
+          title: `עריכת השריון של ${r.participant}`,
+          text: `כדי לערוך את השריון של ${r.participant}, הקישו את הקוד האישי של ${r.participant}.`,
+          wrongMessage: `קוד שגוי. זה השריון של ${r.participant}, ורק הוא/היא יכול/ה לערוך אותו. העריכה לא נפתחה.`,
+        });
+        if (!ok) return;
         startEdit(r);
         return;
       } else if (btn.dataset.act === "delete") {
+        const ok = await requirePin(r.participant, {
+          title: `ביטול השריון של ${r.participant}`,
+          text: `כדי לבטל את השריון של ${r.participant}, הקישו את הקוד האישי של ${r.participant}.`,
+          wrongMessage: `קוד שגוי. זה השריון של ${r.participant}, ורק הוא/היא יכול/ה למחוק אותו. השריון לא נמחק.`,
+        });
+        if (!ok) return;
         if (!confirm(`לבטל את השריון של ${r.participant}?`)) return;
         await deleteReservation(r.id);
         if (String(editingId) === String(r.id)) resetBookingForm();
@@ -824,6 +993,24 @@ async function saveBooking() {
     return showBookError(conflictMessage(conflict, isEdit));
   }
 
+  // שריון חדש בלי קוד: כל אחד יכול לשריין לכולם.
+  // עריכה דורשת את קוד בעל השריון; אם שונה המשתתף, גם את קוד המשתתף החדש אם כבר הגדיר.
+  if (isEdit && editingOriginal) {
+    const ownerOk = await requirePin(editingOriginal.participant, {
+      title: `עריכת השריון של ${editingOriginal.participant}`,
+      text: `כדי לשמור את העריכה של השריון של ${editingOriginal.participant}, הקישו את הקוד האישי של ${editingOriginal.participant}.`,
+      wrongMessage: `קוד שגוי. זה השריון של ${editingOriginal.participant}, ורק הוא/היא יכול/ה לערוך אותו. העריכה לא נשמרה.`,
+    });
+    if (!ownerOk) return;
+    if (selectedParticipant !== editingOriginal.participant) {
+      const newOk = await requirePinIfSet(selectedParticipant, {
+        title: `העברת השריון ל${selectedParticipant}`,
+        text: `כדי להעביר את השריון ל${selectedParticipant}, הקישו את הקוד האישי של ${selectedParticipant}.`,
+        wrongMessage: `קוד שגוי של ${selectedParticipant}. אי אפשר להעביר אליו/ה שריון בלי הקוד האישי שלו/ה. העריכה לא נשמרה.`,
+      });
+      if (!newOk) return;
+    }
+  }
   const cost = nominalCost(selectedCar, selectedParticipant, km, toll);
   const rec = {
     car: selectedCar,

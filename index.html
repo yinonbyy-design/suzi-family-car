@@ -138,6 +138,10 @@
         <p>סוזוקי בלנו. חצי שקל לקילומטר לילדים, בתוספת אגרת כביש 6 אם נבחרה. אבא ואמא לא מחויבים.</p>
       </div>
       <div class="card">
+        <div class="car-name">קוד אישי</div>
+        <p>לכל בן משפחה יש קוד אישי משלו, שבוחרים בפעם הראשונה. אפשר לשריין לכולם בלי קוד, אבל לערוך או למחוק שריון אפשר רק עם הקוד האישי של מי שהשריון על שמו. שכחתם את הקוד? דברו עם אבא לאיפוס.</p>
+      </div>
+      <div class="card">
         <div class="car-name">נוסעים במקביל?</div>
         <p>אם יש שני שריונים חופפים, אחד בצ׳רי ואחד בסוזי — מי שנוסע יותר קילומטרים לוקח את הצ׳רי, כי שם הדלק בחינם, והדלק של סוזי מתחלק שווה בשווה בין שני הנהגים.</p>
       </div>
@@ -152,6 +156,23 @@
   <button data-screen="accounts" class="nav-btn"><span class="nav-icon">₪</span>חשבונות</button>
   <button data-screen="settings" class="nav-btn"><span class="nav-icon">⚙️</span>הגדרות</button>
 </nav>
+
+<!-- מודאל קוד אישי -->
+<div id="pinModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+  <div class="pin-card">
+    <h2 id="pinTitle">קוד אישי</h2>
+    <p id="pinText" class="muted"></p>
+    <label class="field-label" for="pinInput">הקוד האישי (4–8 ספרות)</label>
+    <input type="password" id="pinInput" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••">
+    <div id="pinConfirmBlock" class="hidden">
+      <label class="field-label" for="pinConfirmInput">הקישו את הקוד שוב לאימות</label>
+      <input type="password" id="pinConfirmInput" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••">
+    </div>
+    <div id="pinError" class="error hidden"></div>
+    <button id="pinOkBtn" class="btn primary big" type="button">אישור</button>
+    <button id="pinCancelBtn" class="btn big pin-cancel" type="button">ביטול</button>
+  </div>
+</div>
 
 <script src="config.js"></script>
 <script src="app.js"></script>
