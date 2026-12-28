@@ -256,7 +256,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const verifiedParticipants = new Set();
 
 /* PIN-LOGIC-START */
-const PIN_RE = /^[0-9]{4,8}$/;
+const PIN_RE = /^[0-9]{4,10}$/;
 function isValidPin(pin) { return typeof pin === "string" && PIN_RE.test(pin); }
 function isPinRpcMissing(e) {
   return e && (e.status === 404 || /PGRST202|has_pin|set_pin|verify_pin|participant_pins|schema cache/i.test(e.body || e.message || ""));
@@ -279,11 +279,11 @@ async function requirePinFlow(participant, opts, api, verified) {
     // פעם ראשונה: בוחרים קוד, עם אימות חוזר במודאל.
     const pin = await api.ask({
       title: `בחירת קוד אישי ל${participant}`,
-      text: `זו הפעם הראשונה של ${participant}. בחרו קוד אישי של 4–8 ספרות וזכרו אותו: רק איתו יהיה אפשר לערוך ולמחוק שריונים של ${participant}. שריון חדש אפשר לעשות לכולם בלי קוד.`,
+      text: `זו הפעם הראשונה של ${participant}. בחרו קוד אישי של 4–10 ספרות וזכרו אותו: רק איתו יהיה אפשר לערוך ולמחוק שריונים של ${participant}. שריון חדש אפשר לעשות לכולם בלי קוד.`,
       confirm: true, error: "",
     });
     if (pin == null) return false;
-    if (!isValidPin(pin)) { api.notify("הקוד חייב להיות 4–8 ספרות. הפעולה לא בוצעה."); return false; }
+    if (!isValidPin(pin)) { api.notify("הקוד חייב להיות 4–10 ספרות. הפעולה לא בוצעה."); return false; }
     let created;
     try {
       created = await api.set(participant, pin);
@@ -422,7 +422,7 @@ function pinModalError(msg) {
 }
 $("pinOkBtn").addEventListener("click", () => {
   const pin = $("pinInput").value.trim();
-  if (!isValidPin(pin)) return pinModalError("הקוד חייב להיות 4–8 ספרות.");
+  if (!isValidPin(pin)) return pinModalError("הקוד חייב להיות 4–10 ספרות.");
   if (!$("pinConfirmBlock").classList.contains("hidden")
       && $("pinConfirmInput").value.trim() !== pin) {
     return pinModalError("הקודים לא זהים. הקישו את אותו קוד פעמיים.");
