@@ -9,7 +9,7 @@ const hasDb = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 
 let reservations = [];
 let selectedParticipant = null;
-let mode = "destination";
+let mode = "manual";
 let viaHighway6 = false;
 let chosenPlace = null;   // {label, lat, lon, kind}
 let lastEstimate = null;  // {km, toll, oneWayKm, returnKm, roads, minutes, warning}

@@ -56,11 +56,11 @@
 
       <label class="field-label">איך מחשבים קילומטרים?</label>
       <div class="segmented" id="modeSegment">
-        <button type="button" data-mode="destination" class="seg active">לפי יעד</button>
-        <button type="button" data-mode="manual" class="seg">קילומטרים ידניים</button>
+        <button type="button" data-mode="manual" class="seg active">קילומטרים ידניים</button>
+        <button type="button" data-mode="destination" class="seg">לפי יעד</button>
       </div>
 
-      <div id="destinationBlock">
+      <div id="destinationBlock" class="hidden">
         <label class="field-label" for="destInput">יעד</label>
         <div class="search-wrap">
           <input type="text" id="destInput" placeholder="יישוב, צומת, שכונה, רחוב, עיר או מקום…" autocomplete="off">
@@ -82,7 +82,7 @@
         <div id="estimatePanel" class="estimate hidden"></div>
       </div>
 
-      <div id="manualBlock" class="hidden">
+      <div id="manualBlock">
         <label class="field-label" for="manualKm">כמה קילומטרים בסך הכול?</label>
         <input type="number" id="manualKm" min="0" step="0.1" inputmode="decimal" placeholder="למשל 80">
       </div>
