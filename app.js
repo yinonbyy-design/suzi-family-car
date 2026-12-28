@@ -1,14 +1,112 @@
 "use strict";
-/* שריון סוזי — גרסה עצמאית ל-GitHub Pages + Supabase */
+/* שריון סוזי וצ׳רי — גרסה עצמאית ל-GitHub Pages + Supabase */
 const CFG = window.SUZI_CONFIG || {};
 const PARTICIPANTS = ["אבא", "אמא", "רננה", "אלישיב", "איתי", "ינון"];
 const UNCHARGED = new Set(["אבא", "אמא"]);
 const PRICE_PER_KM = 0.5;
 const HOME = { label: "הרימון 6, נריה", lat: 31.9556897, lon: 35.1249119 };
 const hasDb = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
+/* ---------- לוגיקת רכבים, חפיפות וחיובים (טהורה, נבדקת ב-Node) ---------- */
+const CARS = {
+  chery: { id: "chery", name: "צ׳רי", icon: "🚙" },
+  suzi: { id: "suzi", name: "סוזי", icon: "🚗" },
+};
+function carOf(r) { return r && r.car === "chery" ? "chery" : "suzi"; }
+function carName(car) { return CARS[car] ? CARS[car].name : "סוזי"; }
+function timesOverlap(aStart, aEnd, bStart, bEnd) {
+  return new Date(aStart) < new Date(bEnd) && new Date(aEnd) > new Date(bStart);
+}
+function findConflictIn(list, starts, ends, excludeId, car) {
+  return list.find((r) =>
+    String(r.id) !== String(excludeId)
+    && carOf(r) === car
+    && timesOverlap(starts, ends, r.starts_at, r.ends_at)) || null;
+}
+function overlappingOtherCar(r, list) {
+  return list.filter((x) => String(x.id) !== String(r.id)
+    && carOf(x) !== carOf(r)
+    && timesOverlap(r.starts_at, r.ends_at, x.starts_at, x.ends_at));
+}
+function pairFor(r, list) {
+  const others = overlappingOtherCar(r, list);
+  if (!others.length) return null;
+  const other = others[0];
+  return carOf(r) === "suzi" ? { suzi: r, chery: other } : { suzi: other, chery: r };
+}
+function fuelCostOf(r) {
+  return carOf(r) === "suzi" && r.km != null ? (+r.km) * PRICE_PER_KM : 0;
+}
+function nominalCost(car, participant, km, toll) {
+  if (UNCHARGED.has(participant)) return 0;
+  return (car === "suzi" ? km * PRICE_PER_KM : 0) + (toll || 0);
+}
+const round2 = (n) => Math.round(n * 100) / 100;
+// חיובים שנובעים משריון אחד: דלק סוזי (מתחלק שווה בשווה אם צ׳רי נוסע במקביל) + אגרה לנהג.
+function reservationCharges(r, list) {
+  const entries = [];
+  const push = (participant, amount, kind) => {
+    if (amount > 0 && !UNCHARGED.has(participant)) {
+      entries.push({ participant, amount: round2(amount), kind, sourceId: r.id, paid: Boolean(r.paid) });
+    }
+  };
+  if (carOf(r) === "suzi") {
+    const fuel = fuelCostOf(r);
+    const cheryOverlaps = overlappingOtherCar(r, list);
+    if (!cheryOverlaps.length) {
+      push(r.participant, fuel, "fuel");
+    } else {
+      push(r.participant, fuel / 2, "fuel-share");
+      const share = (fuel / 2) / cheryOverlaps.length;
+      for (const c of cheryOverlaps) push(c.participant, share, "fuel-share");
+    }
+  }
+  push(r.participant, +r.toll || 0, "toll");
+  return entries;
+}
+function allCharges(list) {
+  return list.flatMap((r) => reservationCharges(r, list));
+}
+function cardCharge(r, list) {
+  const entries = allCharges(list).filter((e) => e.participant === r.participant
+    && (String(e.sourceId) === String(r.id)
+      || (carOf(r) === "chery" && list.some((x) => String(x.id) === String(e.sourceId)
+        && carOf(x) === "suzi" && timesOverlap(r.starts_at, r.ends_at, x.starts_at, x.ends_at)))));
+  const amount = round2(entries.reduce((s, e) => s + e.amount, 0));
+  return { amount, paid: amount > 0 && entries.every((e) => e.paid) };
+}
+function loveBannerText(r, list) {
+  const pair = pairFor(r, list);
+  if (!pair) return "";
+  const { suzi, chery } = pair;
+  const fuel = fuelCostOf(suzi);
+  const half = fuel / 2;
+  const suziKm = +suzi.km || 0, cheryKm = +chery.km || 0;
+  let who;
+  if (cheryKm > suziKm) {
+    who = `${chery.participant} לוקח/ת את הצ׳רי כי הוא/היא נוסע/ת יותר (${cheryKm.toFixed(1)} ק״מ מול ${suziKm.toFixed(1)} ק״מ), ו${suzi.participant} לוקח/ת את סוזי`;
+  } else if (suziKm > cheryKm) {
+    who = `${suzi.participant} לוקח/ת את הצ׳רי כי הוא/היא נוסע/ת יותר (${suziKm.toFixed(1)} ק״מ מול ${cheryKm.toFixed(1)} ק״מ), ו${chery.participant} לוקח/ת את סוזי`;
+  } else {
+    who = `הקילומטרים שווים (${suziKm.toFixed(1)} ק״מ), אז כל אחד נשאר ברכב ששריין: ${chery.participant} בצ׳רי ו${suzi.participant} בסוזי`;
+  }
+  let split;
+  const suziFree = UNCHARGED.has(suzi.participant), cheryFree = UNCHARGED.has(chery.participant);
+  if (suziFree && cheryFree) {
+    split = "אבא ואמא לא מחויבים, אז אף אחד לא משלם על הדלק";
+  } else if (suziFree) {
+    split = `${suzi.participant} לא מחויב/ת, ו${chery.participant} משלם/ת רק את החצי שלו/ה: ${fmtMoney(half)}`;
+  } else if (cheryFree) {
+    split = `${chery.participant} לא מחויב/ת, ו${suzi.participant} משלם/ת רק את החצי שלו/ה: ${fmtMoney(half)}`;
+  } else {
+    split = `הדלק של סוזי (${fmtMoney(fuel)}) מתחלק שווה בשווה ביניכם: ${fmtMoney(half)} לכל אחד`;
+  }
+  return `❤️ נוסעים ביחד? ${who}. בצ׳רי הדלק בחינם, ו${split}. באהבה!`;
+}
+
 
 let reservations = [];
 let selectedParticipant = null;
+let selectedCar = "chery"; // ברירת מחדל לשריון חדש: צ׳רי
 let mode = "manual";
 let viaHighway6 = false;
 let chosenPlace = null;   // {label, lat, lon, kind}
@@ -105,14 +203,18 @@ function resCard(r, withActions) {
   const meta = [];
   if (r.km != null) meta.push(`${(+r.km).toFixed(1)} ק״מ${r.round_trip ? " (הלוך־חזור)" : ""}`);
   if (r.via_highway6) meta.push(`דרך כביש 6 · אגרה משוערת ${fmtMoney(+r.toll || 0)}`);
-  if (!UNCHARGED.has(r.participant) && r.cost != null) meta.push(`חיוב ${fmtMoney(+r.cost)}${r.paid ? " · שולם ✓" : ""}`);
+  if (carOf(r) === "chery") meta.push("הדלק בחינם ❤️");
+  const charge = cardCharge(r, reservations);
+  if (!UNCHARGED.has(r.participant) && charge.amount > 0) meta.push(`חיוב ${fmtMoney(charge.amount)}${charge.paid ? " · שולם ✓" : ""}`);
+  const love = loveBannerText(r, reservations);
   return `<div class="res-card">
-    <div class="res-head"><span class="res-who">${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
+    <div class="res-head"><span class="res-who"><span class="car-badge ${carOf(r)}">${CARS[carOf(r)].icon} ${carName(carOf(r))}</span>${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
     ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)}</div>` : ""}
     ${meta.length ? `<div class="res-meta">${esc(meta.join(" · "))}</div>` : ""}
     ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
+    ${love ? `<div class="love-banner">${esc(love)}</div>` : ""}
     ${withActions ? `<div class="res-actions">
-      ${!UNCHARGED.has(r.participant) ? `<button class="chip-btn ${r.paid ? "paid" : ""}" data-act="paid" data-id="${esc(r.id)}">${r.paid ? "שולם ✓" : "סימון כשולם"}</button>` : ""}
+      ${reservationCharges(r, reservations).some((e) => e.participant === r.participant) ? `<button class="chip-btn ${r.paid ? "paid" : ""}" data-act="paid" data-id="${esc(r.id)}">${r.paid ? "שולם ✓" : "סימון כשולם"}</button>` : ""}
       <button class="chip-btn" data-act="edit" data-id="${esc(r.id)}">עריכה</button>
       <button class="chip-btn danger" data-act="delete" data-id="${esc(r.id)}">ביטול שריון</button>
     </div>` : ""}
@@ -121,20 +223,22 @@ function resCard(r, withActions) {
 
 function render() {
   const now = new Date();
-  const current = reservations.find((r) => new Date(r.starts_at) <= now && now < new Date(r.ends_at));
   const upcoming = reservations.filter((r) => new Date(r.ends_at) > now);
-  const statusEl = $("carStatus");
-  if (current) {
-    statusEl.textContent = `סוזי אצל ${current.participant} 🚗`;
-    statusEl.className = "car-status taken";
-    $("nextReservation").textContent = `עד ${fmtTime(new Date(current.ends_at))}${current.destination ? " · " + current.destination : ""}`;
-  } else {
-    statusEl.textContent = "סוזי פנויה ✅";
-    statusEl.className = "car-status free";
-    const next = upcoming[0];
-    $("nextReservation").textContent = next
-      ? `השריון הבא: ${next.participant}, ${fmtDate(new Date(next.starts_at))} בשעה ${fmtTime(new Date(next.starts_at))}`
-      : "אין שריונים קרובים";
+  for (const car of ["chery", "suzi"]) {
+    const current = reservations.find((r) => carOf(r) === car && new Date(r.starts_at) <= now && now < new Date(r.ends_at));
+    const statusEl = $(car + "Status");
+    if (current) {
+      statusEl.textContent = `${carName(car)} אצל ${current.participant}`;
+      statusEl.className = "car-status taken";
+      $(car + "Next").textContent = `עד ${fmtTime(new Date(current.ends_at))}${current.destination ? " · " + current.destination : ""}`;
+    } else {
+      statusEl.textContent = `${carName(car)} פנוי${car === "suzi" ? "ה" : ""} ✅`;
+      statusEl.className = "car-status free";
+      const next = upcoming.find((r) => carOf(r) === car);
+      $(car + "Next").textContent = next
+        ? `השריון הבא: ${next.participant}, ${fmtDate(new Date(next.starts_at))} בשעה ${fmtTime(new Date(next.starts_at))}`
+        : "אין שריונים קרובים";
+    }
   }
   $("upcomingList").innerHTML = upcoming.length
     ? upcoming.slice(0, 5).map((r) => resCard(r, true)).join("")
@@ -168,18 +272,23 @@ function renderAccounts() {
       return `<div class="res-card"><div class="account-head"><span class="res-who">${p}</span><span class="muted">לא מחויב/ת</span></div>
         <div class="res-meta">${mine.length} נסיעות רשומות</div></div>`;
     }
+    const myCharges = allCharges(reservations).filter((e) => e.participant === p);
+    const unpaidCharges = myCharges.filter((e) => !e.paid);
     const unpaid = mine.filter((r) => !r.paid);
-    const total = unpaid.reduce((s, r) => s + (+r.cost || 0), 0);
+    const total = round2(unpaidCharges.reduce((s, e) => s + e.amount, 0));
     return `<div class="res-card"><div class="account-head"><span class="res-who">${p}</span>
       <span class="account-total">${total > 0 ? "חייב/ת " + fmtMoney(total) : "אין חוב ✓"}</span></div>
-      <div class="res-meta">${unpaid.length} נסיעות שלא שולמו · ${mine.length} נסיעות בסך הכול</div>
-      ${unpaid.length ? `<div class="res-actions"><button class="chip-btn" data-payall="${p}">סימון הכול כשולם</button></div>` : ""}
+      <div class="res-meta">${unpaidCharges.length} חיובים שלא שולמו · ${mine.length} נסיעות בסך הכול</div>
+      ${unpaidCharges.length ? `<div class="res-actions"><button class="chip-btn" data-payall="${p}">סימון הכול כשולם</button></div>` : ""}
     </div>`;
   }).join("");
   $("accountsList").innerHTML = html;
   document.querySelectorAll("[data-payall]").forEach((btn) => btn.addEventListener("click", async () => {
     try {
-      for (const r of reservations.filter((x) => x.participant === btn.dataset.payall && !x.paid)) {
+      const sourceIds = [...new Set(allCharges(reservations)
+        .filter((e) => e.participant === btn.dataset.payall && !e.paid)
+        .map((e) => String(e.sourceId)))];
+      for (const r of reservations.filter((x) => sourceIds.includes(String(x.id)) && !x.paid)) {
         await updateReservation(r.id, { paid: true });
       }
       render();
@@ -524,6 +633,12 @@ function updateCostPreview() {
     el.textContent = `${km.toFixed(1)} ק״מ · ${selectedParticipant} לא מחויב/ת`;
     return;
   }
+  if (selectedCar === "chery") {
+    el.textContent = toll > 0
+      ? `חיוב: ${fmtMoney(toll)} (בצ׳רי הדלק בחינם ❤️, רק אגרת כביש 6 משוערת)`
+      : `${km.toFixed(1)} ק״מ · בצ׳רי הדלק בחינם ❤️ אין חיוב`;
+    return;
+  }
   const cost = km * PRICE_PER_KM + toll;
   el.textContent = `חיוב: ${fmtMoney(cost)} (${km.toFixed(1)} ק״מ × חצי שקל${toll > 0 ? ` + אגרה משוערת ${fmtMoney(toll)}` : ""})`;
 }
@@ -534,6 +649,12 @@ function initForm() {
   chips.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
     selectedParticipant = c.dataset.p;
     chips.querySelectorAll(".chip").forEach((x) => x.classList.toggle("active", x === c));
+    updateCostPreview();
+  }));
+
+  $("carSegment").querySelectorAll(".seg").forEach((s) => s.addEventListener("click", () => {
+    selectedCar = s.dataset.car;
+    setCarUI();
     updateCostPreview();
   }));
 
@@ -574,17 +695,19 @@ function showBookError(msg) {
 
 
 /* ---------- עריכת שריון ---------- */
-function findConflict(starts, ends, excludeId) {
-  return reservations.find((r) =>
-    String(r.id) !== String(excludeId)
-    && starts < new Date(r.ends_at) && ends > new Date(r.starts_at)) || null;
+function findConflict(starts, ends, excludeId, car) {
+  return findConflictIn(reservations, starts, ends, excludeId, car || selectedCar);
+}
+function setCarUI() {
+  $("carSegment").querySelectorAll(".seg").forEach((x) => x.classList.toggle("active", x.dataset.car === selectedCar));
 }
 
 function conflictMessage(conflict, isEdit) {
   const when = `${fmtDate(new Date(conflict.starts_at))} בשעות ${fmtTime(new Date(conflict.starts_at))}–${fmtTime(new Date(conflict.ends_at))}`;
+  const name = carName(carOf(conflict));
   return isEdit
-    ? `אי אפשר לערוך: סוזי כבר תפוסה על ידי ${conflict.participant} ב${when}. דברו עם אבא כדי לתאם. העריכה לא נשמרה.`
-    : `סוזי כבר תפוסה על ידי ${conflict.participant} ב${when}. דברו עם אבא כדי לתאם. השריון לא נשמר.`;
+    ? `אי אפשר לערוך: ${name} כבר תפוס/ה על ידי ${conflict.participant} ב${when}. דברו עם אבא כדי לתאם. העריכה לא נשמרה.`
+    : `${name} כבר תפוס/ה על ידי ${conflict.participant} ב${when}. דברו עם אבא כדי לתאם. השריון לא נשמר.`;
 }
 
 function setModeUI() {
@@ -609,6 +732,8 @@ function localTimeValue(d) {
 function startEdit(r) {
   editingId = r.id;
   editingOriginal = { ...r };
+  selectedCar = carOf(r);
+  setCarUI();
   selectedParticipant = r.participant;
   $("participantChips").querySelectorAll(".chip").forEach((x) =>
     x.classList.toggle("active", x.dataset.p === r.participant));
@@ -651,6 +776,8 @@ function startEdit(r) {
 function resetBookingForm() {
   editingId = null;
   editingOriginal = null;
+  selectedCar = "chery";
+  setCarUI();
   selectedParticipant = null;
   $("participantChips").querySelectorAll(".chip").forEach((x) => x.classList.remove("active"));
   const today = new Date();
@@ -680,7 +807,7 @@ function resetBookingForm() {
 
 async function saveBooking() {
   showBookError("");
-  if (!selectedParticipant) return showBookError("בחרו מי לוקח את סוזי.");
+  if (!selectedParticipant) return showBookError("בחרו מי לוקח את הרכב.");
   const date = $("dateInput").value, startT = $("startInput").value, endT = $("endInput").value;
   if (!date || !startT || !endT) return showBookError("מלאו תאריך ושעות.");
   const starts = new Date(`${date}T${startT}`);
@@ -697,8 +824,9 @@ async function saveBooking() {
     return showBookError(conflictMessage(conflict, isEdit));
   }
 
-  const cost = UNCHARGED.has(selectedParticipant) ? 0 : km * PRICE_PER_KM + toll;
+  const cost = nominalCost(selectedCar, selectedParticipant, km, toll);
   const rec = {
+    car: selectedCar,
     participant: selectedParticipant,
     starts_at: starts.toISOString(),
     ends_at: ends.toISOString(),
@@ -724,12 +852,12 @@ async function saveBooking() {
     resetBookingForm();
     render();
     showScreen("home");
-    alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅\n${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
+    alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅\n${carName(rec.car)} · ${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
   } catch (e) {
     if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
       let msg = isEdit
-        ? "אי אפשר לערוך: סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. העריכה לא נשמרה."
-        : "סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. השריון לא נשמר.";
+        ? `אי אפשר לערוך: ${carName(selectedCar)} כבר תפוס/ה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. העריכה לא נשמרה.`
+        : `${carName(selectedCar)} כבר תפוס/ה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. השריון לא נשמר.`;
       try {
         await loadReservations();
         const c = findConflict(starts, ends, editingId);
@@ -737,6 +865,8 @@ async function saveBooking() {
         render();
       } catch { /* ignore */ }
       showBookError(msg);
+    } else if (/\bcar\b|column|42703|PGRST204/i.test(e.body || "")) {
+      showBookError("מסד הנתונים עדיין לא עודכן לרכב השני: צריך להריץ את מיגרציית ה-SQL (הוספת עמודת car) ב-Supabase לפני השמירה.");
     } else if (e.status === 404 || /relation|does not exist|PGRST/i.test(e.body || "")) {
       showBookError("מסד הנתונים עדיין לא מוכן: צריך להריץ את supabase-schema.sql ב-Supabase (ראו README).");
     } else {
@@ -766,6 +896,10 @@ async function init() {
     const rb = $("retryLoad");
     if (rb) rb.addEventListener("click", () => location.reload());
     reservations = [];
+  }
+  if (hasDb && reservations.length && !("car" in reservations[0])) {
+    banner.classList.remove("hidden");
+    banner.textContent = "⚠️ מסד הנתונים עדיין לא עודכן לרכב השני (צ׳רי): צריך להריץ את מיגרציית ה-SQL ב-Supabase. עד אז שריונים קיימים מוצגים כסוזי ושמירת שריון חדש עלולה להיכשל.";
   }
   render();
   if ("serviceWorker" in navigator) {

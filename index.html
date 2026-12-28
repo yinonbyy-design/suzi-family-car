@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b5fa5">
-<title>שריון סוזי</title>
+<title>שריון סוזי וצ׳רי</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
@@ -12,8 +12,8 @@
 </head>
 <body>
 <header class="appbar">
-  <div class="appbar-title">🚗 שריון סוזי</div>
-  <div class="appbar-sub">הרכב המשפחתי · הרימון 6, נריה</div>
+  <div class="appbar-title">🚗 שריון סוזי וצ׳רי</div>
+  <div class="appbar-sub">הרכבים המשפחתיים · הרימון 6, נריה</div>
 </header>
 
 <div id="dbBanner" class="banner hidden"></div>
@@ -21,9 +21,19 @@
 <main id="screens">
   <!-- בית -->
   <section id="screen-home" class="screen active">
-    <div class="card status-card">
-      <div id="carStatus" class="car-status">טוען…</div>
-      <div id="nextReservation" class="muted"></div>
+    <div class="cars-grid">
+      <div class="card status-card car-card">
+        <div class="car-name">🚙 צ׳רי</div>
+        <div class="car-note">הדלק בחינם ❤️</div>
+        <div id="cheryStatus" class="car-status">טוען…</div>
+        <div id="cheryNext" class="muted"></div>
+      </div>
+      <div class="card status-card car-card">
+        <div class="car-name">🚗 סוזי</div>
+        <div class="car-note">סוזוקי בלנו · חצי שקל לק״מ</div>
+        <div id="suziStatus" class="car-status">טוען…</div>
+        <div id="suziNext" class="muted"></div>
+      </div>
     </div>
     <button id="quickBook" class="btn primary big">+ שריון חדש</button>
     <h2>השריונים הקרובים</h2>
@@ -34,7 +44,13 @@
   <section id="screen-book" class="screen">
     <h2 id="bookTitle">שריון חדש</h2>
     <div class="card">
-      <label class="field-label">מי לוקח את סוזי?</label>
+      <label class="field-label">איזה רכב?</label>
+      <div class="segmented" id="carSegment">
+        <button type="button" data-car="chery" class="seg active">🚙 צ׳רי · דלק בחינם</button>
+        <button type="button" data-car="suzi" class="seg">🚗 סוזי</button>
+      </div>
+
+      <label class="field-label">מי לוקח את הרכב?</label>
       <div id="participantChips" class="chips"></div>
 
       <div class="row">
@@ -106,8 +122,26 @@
   <!-- חשבונות -->
   <section id="screen-accounts" class="screen">
     <h2>חשבונות</h2>
-    <p class="muted">חצי שקל לקילומטר לילדים, בתוספת אגרת כביש 6 אם נבחר. אבא ואמא לא מחויבים.</p>
+    <p class="muted">בצ׳רי הדלק בחינם. בסוזי חצי שקל לקילומטר לילדים. אגרת כביש 6, אם נבחרה, מתווספת בשני הרכבים. אבא ואמא לא מחויבים. כשצ׳רי וסוזי נוסעים במקביל, הדלק של סוזי מתחלק שווה בשווה בין שני הנהגים.</p>
     <div id="accountsList" class="list"></div>
+  </section>
+  <!-- הגדרות -->
+  <section id="screen-settings" class="screen">
+    <h2>הגדרות · הרכבים שלנו</h2>
+    <div class="list">
+      <div class="card">
+        <div class="car-name">🚙 צ׳רי</div>
+        <p>רכב ברירת המחדל לשריון חדש. הדלק לא עולה כלום, אז אין חיוב קילומטרים. אגרת כביש 6, אם בחרתם לנסוע בו, עדיין מתווספת.</p>
+      </div>
+      <div class="card">
+        <div class="car-name">🚗 סוזי</div>
+        <p>סוזוקי בלנו. חצי שקל לקילומטר לילדים, בתוספת אגרת כביש 6 אם נבחרה. אבא ואמא לא מחויבים.</p>
+      </div>
+      <div class="card">
+        <div class="car-name">❤️ נוסעים במקביל?</div>
+        <p>אם יש שני שריונים חופפים, אחד בצ׳רי ואחד בסוזי — מי שנוסע יותר קילומטרים לוקח את הצ׳רי, כי שם הדלק בחינם, והדלק של סוזי מתחלק שווה בשווה בין שני הנהגים. באהבה!</p>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -116,6 +150,7 @@
   <button data-screen="book" class="nav-btn"><span class="nav-icon">➕</span>שריון</button>
   <button data-screen="list" class="nav-btn"><span class="nav-icon">📅</span>שריונים</button>
   <button data-screen="accounts" class="nav-btn"><span class="nav-icon">₪</span>חשבונות</button>
+  <button data-screen="settings" class="nav-btn"><span class="nav-icon">⚙️</span>הגדרות</button>
 </nav>
 
 <script src="config.js"></script>
