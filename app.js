@@ -163,8 +163,129 @@ async function swapCarsFlow(pair, deps) {
 }
 /* SWAP-LOGIC-END */
 
+/* FEATURES-LOGIC-START */
+/* ---------- החזרת רכב, מקומות שמורים, שריון קבוע, סטטיסטיקה (טהור) ---------- */
+const FUEL_LEVELS = {
+  full: "מלא", three_quarters: "שלושה רבעים", half: "חצי",
+  quarter: "רבע", almost_empty: "כמעט ריק",
+};
+function returnInfoText(r) {
+  if (!r || !r.returned_at) return "";
+  const parts = [`הוחזר על ידי ${r.participant}`];
+  if (r.fuel_level && FUEL_LEVELS[r.fuel_level]) parts.push(`דלק: ${FUEL_LEVELS[r.fuel_level]}`);
+  if (r.is_clean === true) parts.push("נקי ✓");
+  else if (r.is_clean === false) parts.push("לא נקי");
+  if (r.key_location) parts.push(`מפתח: ${r.key_location}`);
+  if (r.return_note) parts.push(r.return_note);
+  return parts.join(" · ");
+}
+// כפתור החזרה: שריון שהתחיל ועומד להסתיים (עד 3 שעות לסיום) או שכבר הסתיים,
+// או שכבר דווחה החזרה ואפשר לעדכן אותה.
+function canReportReturn(r, now) {
+  if (!r) return false;
+  if (r.returned_at) return true;
+  const t = (now instanceof Date ? now : new Date(now || Date.now())).getTime();
+  return new Date(r.starts_at).getTime() <= t
+    && new Date(r.ends_at).getTime() <= t + 3 * 3600 * 1000;
+}
+function lastReturnFor(car, list) {
+  const returned = list.filter((r) => carOf(r) === car && r.returned_at);
+  if (!returned.length) return null;
+  return returned.sort((a, b) => new Date(b.returned_at) - new Date(a.returned_at))[0];
+}
+function buildReturnPatch(values, now) {
+  if (!values || !FUEL_LEVELS[values.fuelLevel]) {
+    return { ok: false, message: "בחרו כמה דלק נשאר ברכב." };
+  }
+  if (values.isClean !== true && values.isClean !== false) {
+    return { ok: false, message: "סמנו אם הרכב נקי או לא." };
+  }
+  return {
+    ok: true,
+    patch: {
+      returned_at: (now instanceof Date ? now : new Date(now || Date.now())).toISOString(),
+      fuel_level: values.fuelLevel,
+      is_clean: values.isClean,
+      key_location: (values.keyLocation || "").trim() || null,
+      return_note: (values.returnNote || "").trim() || null,
+    },
+  };
+}
+function savedPlaceChoice(place) {
+  if (!place) return null;
+  return {
+    label: place.label, name: place.name || place.label,
+    place: "", kind: "מקום שמור",
+    lat: +place.lat, lon: +place.lon,
+  };
+}
+// תכנון סדרה שבועית: weeks = מספר השבועות בסך הכול (כולל הראשון), 2–8.
+// שבועות מתנגשים או מעבר לחודש קדימה מדולגים עם סיבה.
+function planWeeklySeries(baseRec, list, weeks, maxDate) {
+  const total = Math.max(2, Math.min(8, Math.floor(+weeks) || 2));
+  const create = [], skipped = [];
+  const taken = [...list];
+  for (let i = 0; i < total; i++) {
+    const starts = new Date(new Date(baseRec.starts_at).getTime() + i * 7 * 24 * 3600 * 1000);
+    const ends = new Date(new Date(baseRec.ends_at).getTime() + i * 7 * 24 * 3600 * 1000);
+    if (maxDate && starts > maxDate) {
+      skipped.push({ starts_at: starts.toISOString(), ends_at: ends.toISOString(), reason: "מעבר לחודש קדימה" });
+      continue;
+    }
+    const conflict = findConflictIn(taken, starts, ends, null, baseRec.car);
+    if (conflict) {
+      skipped.push({
+        starts_at: starts.toISOString(), ends_at: ends.toISOString(),
+        reason: `${carName(baseRec.car)} תפוס/ה על ידי ${conflict.participant}`,
+        conflictParticipant: conflict.participant,
+      });
+      continue;
+    }
+    const rec = { ...baseRec, starts_at: starts.toISOString(), ends_at: ends.toISOString() };
+    create.push(rec);
+    taken.push(rec);
+  }
+  return { create, skipped };
+}
+function monthKeyOf(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+// סטטיסטיקה חודשית: נסיעות וק"מ לפי חודש תחילת השריון;
+// חיובים לפי חודש שריון המקור, כולל חלוקת דלק בחפיפת צ׳רי+סוזי.
+function monthlyStats(list, monthKey) {
+  const inMonth = list.filter((r) => monthKeyOf(r.starts_at) === monthKey);
+  const byId = new Map(list.map((r) => [String(r.id), r]));
+  const participants = PARTICIPANTS.map((p) => {
+    const mine = inMonth.filter((r) => r.participant === p);
+    const charges = allCharges(list).filter((e) => {
+      const src = byId.get(String(e.sourceId));
+      return e.participant === p && src && monthKeyOf(src.starts_at) === monthKey;
+    });
+    const charge = round2(charges.reduce((s, e) => s + e.amount, 0));
+    const paid = round2(charges.filter((e) => e.paid).reduce((s, e) => s + e.amount, 0));
+    return {
+      participant: p,
+      trips: mine.length,
+      km: round2(mine.reduce((s, r) => s + (+r.km || 0), 0)),
+      charge, paid, balance: round2(charge - paid),
+    };
+  });
+  const cars = ["chery", "suzi"].map((car) => {
+    const mine = inMonth.filter((r) => carOf(r) === car);
+    return {
+      car, trips: mine.length,
+      km: round2(mine.reduce((s, r) => s + (+r.km || 0), 0)),
+    };
+  });
+  return { monthKey, participants, cars, totalTrips: inMonth.length };
+}
+/* FEATURES-LOGIC-END */
+
+
 
 let reservations = [];
+let savedPlaces = [];
 let selectedParticipant = null;
 let selectedCar = "chery"; // ברירת מחדל לשריון חדש: צ׳רי
 let mode = "manual";
@@ -239,6 +360,38 @@ async function deleteReservation(id) {
   if (hasDb) await sbFetch(`reservations?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
   reservations = reservations.filter((x) => x.id !== id);
   if (!hasDb) lsSave();
+}
+
+/* ---------- מקומות שמורים: שכבת נתונים ---------- */
+const LS_PLACES_KEY = "suzi-saved-places-local";
+function lsPlacesLoad() { try { return JSON.parse(localStorage.getItem(LS_PLACES_KEY) || "[]"); } catch { return []; } }
+function lsPlacesSave() { localStorage.setItem(LS_PLACES_KEY, JSON.stringify(savedPlaces)); }
+function isSavedPlacesMissing(e) {
+  return e && (e.status === 404 || /saved_places|relation|does not exist|PGRST/i.test(e.body || e.message || ""));
+}
+const SAVED_PLACES_MISSING_MSG = "טבלת המקומות השמורים עדיין לא הותקנה במסד הנתונים: צריך להריץ את מיגרציית ה-SQL של המקומות השמורים (saved_places) ב-Supabase.";
+async function loadSavedPlaces() {
+  if (hasDb) {
+    savedPlaces = await sbFetch("saved_places?select=*&order=created_at.asc");
+  } else {
+    savedPlaces = lsPlacesLoad();
+  }
+  return savedPlaces;
+}
+async function insertSavedPlace(place) {
+  if (hasDb) {
+    const rows = await sbFetch("saved_places", { method: "POST", body: JSON.stringify(place) });
+    savedPlaces.push(rows[0]);
+    return rows[0];
+  }
+  const rec = { ...place, id: "local-place-" + Date.now(), created_at: new Date().toISOString() };
+  savedPlaces.push(rec); lsPlacesSave();
+  return rec;
+}
+async function deleteSavedPlace(id) {
+  if (hasDb) await sbFetch(`saved_places?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+  savedPlaces = savedPlaces.filter((x) => String(x.id) !== String(id));
+  if (!hasDb) lsPlacesSave();
 }
 
 /* ---------- עזרי תצוגה ---------- */
@@ -605,6 +758,219 @@ function initSettings() {
   });
 }
 
+
+/* ---------- החזרת רכב: מודאל ---------- */
+let returnTargetId = null;
+let returnFuel = null;
+let returnClean = null;
+function setReturnUI() {
+  document.querySelectorAll("#fuelSegment .chip").forEach((c) =>
+    c.classList.toggle("active", c.dataset.fuel === returnFuel));
+  document.querySelectorAll("#cleanSegment .seg").forEach((s) =>
+    s.classList.toggle("active", returnClean !== null && (s.dataset.clean === "1") === returnClean));
+}
+function openReturnModal(r) {
+  returnTargetId = r.id;
+  returnFuel = r.fuel_level || null;
+  returnClean = typeof r.is_clean === "boolean" ? r.is_clean : null;
+  $("returnTitle").textContent = r.returned_at ? "עדכון החזרת הרכב" : "החזרתי את הרכב";
+  $("returnText").textContent = `${CARS[carOf(r)].icon} ${carName(carOf(r))} · ${r.participant} · ${fmtDate(new Date(r.starts_at))} ${fmtTime(new Date(r.starts_at))}–${fmtTime(new Date(r.ends_at))}. ספרו לנהג הבא מה המצב.`;
+  $("keyLocationInput").value = r.key_location || "";
+  $("returnNoteInput").value = r.return_note || "";
+  const err = $("returnError");
+  err.textContent = ""; err.classList.add("hidden");
+  setReturnUI();
+  $("returnModal").classList.remove("hidden");
+}
+function closeReturnModal() {
+  $("returnModal").classList.add("hidden");
+  returnTargetId = null;
+}
+async function saveReturn() {
+  const r = reservations.find((x) => String(x.id) === String(returnTargetId));
+  if (!r) return closeReturnModal();
+  const built = buildReturnPatch({
+    fuelLevel: returnFuel, isClean: returnClean,
+    keyLocation: $("keyLocationInput").value, returnNote: $("returnNoteInput").value,
+  }, new Date());
+  const err = $("returnError");
+  if (!built.ok) {
+    err.textContent = built.message; err.classList.remove("hidden"); return;
+  }
+  const btn = $("returnSaveBtn");
+  btn.disabled = true;
+  try {
+    await updateReservation(r.id, built.patch);
+    closeReturnModal();
+    render();
+    alert(`תודה ${r.participant}! ההחזרה של ${carName(carOf(r))} נשמרה ✅\n${returnInfoText({ ...r, ...built.patch })}`);
+  } catch (e) {
+    err.textContent = /returned_at|fuel_level|is_clean|key_location|return_note|column|42703|PGRST204/i.test(e.body || "")
+      ? "מסד הנתונים עדיין לא עודכן להחזרת רכב: צריך להריץ את מיגרציית ה-SQL של החזרת הרכב ב-Supabase. ההחזרה לא נשמרה."
+      : "שמירת ההחזרה נכשלה. בדקו חיבור ונסו שוב. ההחזרה לא נשמרה.";
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+}
+function initReturnModal() {
+  document.querySelectorAll("#fuelSegment .chip").forEach((c) =>
+    c.addEventListener("click", () => { returnFuel = c.dataset.fuel; setReturnUI(); }));
+  document.querySelectorAll("#cleanSegment .seg").forEach((s) =>
+    s.addEventListener("click", () => { returnClean = s.dataset.clean === "1"; setReturnUI(); }));
+  $("returnSaveBtn").addEventListener("click", saveReturn);
+  $("returnCancelBtn").addEventListener("click", closeReturnModal);
+  $("returnModal").addEventListener("click", (e) => { if (e.target === $("returnModal")) closeReturnModal(); });
+}
+
+/* ---------- מקומות שמורים: ממשק ---------- */
+let settingsChosenPlace = null;
+function savedPlaceMsg(msg, ok) {
+  const el = $("savedPlaceMsg");
+  el.textContent = msg || "";
+  el.className = msg ? (ok ? "success" : "error") : "hidden";
+}
+function renderSavedPlaces() {
+  const chips = $("savedPlaceChips");
+  if (chips) {
+    chips.innerHTML = savedPlaces.map((place) =>
+      `<button type="button" class="chip saved-chip" data-saved-place="${esc(place.id)}">📍 ${esc(place.name)}</button>`).join("");
+    chips.querySelectorAll("[data-saved-place]").forEach((btn) =>
+      btn.addEventListener("click", () => chooseSavedPlace(btn.dataset.savedPlace)));
+  }
+  const list = $("savedPlacesList");
+  if (list) {
+    list.innerHTML = savedPlaces.length
+      ? savedPlaces.map((place) => `<div class="res-card saved-place-card">
+          <div class="account-head"><span class="res-who">📍 ${esc(place.name)}</span>
+          <button type="button" class="chip-btn danger" data-delete-place="${esc(place.id)}">מחיקה</button></div>
+          <div class="res-meta">${esc(place.label)}</div>
+        </div>`).join("")
+      : `<div class="empty">עדיין אין מקומות שמורים.</div>`;
+    list.querySelectorAll("[data-delete-place]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const place = savedPlaces.find((x) => String(x.id) === btn.dataset.deletePlace);
+        if (!place || !confirm(`למחוק את המקום השמור "${place.name}"?`)) return;
+        try {
+          await deleteSavedPlace(place.id);
+          renderSavedPlaces();
+          savedPlaceMsg(`המקום "${place.name}" נמחק.`, true);
+        } catch (e) {
+          savedPlaceMsg(isSavedPlacesMissing(e) ? SAVED_PLACES_MISSING_MSG
+            : "מחיקת המקום נכשלה. בדקו חיבור ונסו שוב.", false);
+        }
+      }));
+  }
+}
+function chooseSavedPlace(id) {
+  const place = savedPlaces.find((x) => String(x.id) === String(id));
+  if (!place) return;
+  mode = "destination";
+  setModeUI();
+  chosenPlace = savedPlaceChoice(place);
+  $("destInput").value = chosenPlace.label;
+  $("suggestions").classList.add("hidden");
+  $("searchMsg").textContent = "";
+  estimateRoute();
+}
+function initSavedPlaces() {
+  let timer = null, seq = 0;
+  $("savedPlaceSearch").addEventListener("input", (e) => {
+    settingsChosenPlace = null;
+    $("savedPlaceChosen").textContent = "";
+    const q = e.target.value.trim();
+    const box = $("savedPlaceSuggestions");
+    clearTimeout(timer);
+    if (q.length < 2) { box.classList.add("hidden"); return; }
+    const mySeq = ++seq;
+    timer = setTimeout(async () => {
+      const results = await searchPlaces(q);
+      if (mySeq !== seq) return;
+      if (!results.length) {
+        box.innerHTML = `<div class="suggestion">לא נמצא יעד כזה. נסו שם מלא.</div>`;
+        box.classList.remove("hidden");
+        return;
+      }
+      box.innerHTML = results.map((r, i) =>
+        `<button type="button" class="suggestion" data-i="${i}"><span class="sug-kind">${esc(r.kind)}</span>${esc(r.name)}${r.place && r.place !== r.name ? ` <span class="sug-place">· ${esc(r.place)}</span>` : ""}</button>`).join("");
+      box.classList.remove("hidden");
+      box.querySelectorAll(".suggestion[data-i]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          settingsChosenPlace = results[+btn.dataset.i];
+          $("savedPlaceSearch").value = settingsChosenPlace.label;
+          $("savedPlaceChosen").textContent = `נבחר: ${settingsChosenPlace.label}`;
+          if (!$("savedPlaceName").value.trim()) $("savedPlaceName").value = settingsChosenPlace.name || "";
+          box.classList.add("hidden");
+        }));
+    }, 400);
+  });
+  $("savedPlaceAddBtn").addEventListener("click", async () => {
+    const name = $("savedPlaceName").value.trim();
+    if (!name) return savedPlaceMsg("תנו למקום שם קצר, למשל בית ספר או סבתא.", false);
+    if (!settingsChosenPlace) return savedPlaceMsg("חפשו את היעד ובחרו אותו מההצעות.", false);
+    const btn = $("savedPlaceAddBtn");
+    btn.disabled = true;
+    try {
+      await insertSavedPlace({
+        name, label: settingsChosenPlace.label,
+        lat: settingsChosenPlace.lat, lon: settingsChosenPlace.lon,
+      });
+      $("savedPlaceName").value = "";
+      $("savedPlaceSearch").value = "";
+      $("savedPlaceChosen").textContent = "";
+      settingsChosenPlace = null;
+      renderSavedPlaces();
+      savedPlaceMsg(`המקום "${name}" נשמר ✅ בשריון לפי יעד הוא יופיע מעל החיפוש.`, true);
+    } catch (e) {
+      savedPlaceMsg(isSavedPlacesMissing(e) ? SAVED_PLACES_MISSING_MSG
+        : "שמירת המקום נכשלה. בדקו חיבור ונסו שוב.", false);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  renderSavedPlaces();
+}
+
+/* ---------- סטטיסטיקה חודשית ---------- */
+function statsMonthOptions(now) {
+  const base = now instanceof Date ? now : new Date();
+  return [0, -1].map((offset) => {
+    const d = new Date(base.getFullYear(), base.getMonth() + offset, 1);
+    return {
+      key: monthKeyOf(d),
+      label: new Intl.DateTimeFormat("he-IL", { month: "long", year: "numeric" }).format(d)
+        + (offset === 0 ? " (החודש)" : " (חודש קודם)"),
+    };
+  });
+}
+function renderStats() {
+  const select = $("statsMonth");
+  const body = $("statsBody");
+  if (!select || !body) return;
+  if (!select.options.length) {
+    select.innerHTML = statsMonthOptions(new Date())
+      .map((o) => `<option value="${o.key}">${esc(o.label)}</option>`).join("");
+  }
+  const stats = monthlyStats(reservations, select.value || monthKeyOf(new Date()));
+  const maxKm = Math.max(1, ...stats.participants.map((s) => s.km));
+  const rows = stats.participants.map((s) => `
+    <div class="stats-row">
+      <div class="account-head"><span class="res-who">${esc(s.participant)}</span>
+      <span class="account-total">${s.balance > 0 ? "יתרה " + fmtMoney(s.balance) : "אין יתרה ✓"}</span></div>
+      <div class="res-meta">${s.trips} נסיעות · ${s.km.toFixed(1)} ק״מ · חיוב ${fmtMoney(s.charge)} · שולם ${fmtMoney(s.paid)}</div>
+      <div class="stats-bar"><div class="stats-bar-fill" style="width:${Math.round((s.km / maxKm) * 100)}%"></div></div>
+    </div>`).join("");
+  const carRows = stats.cars.map((c) =>
+    `<div class="res-meta">${CARS[c.car].icon} ${carName(c.car)}: ${c.trips} נסיעות · ${c.km.toFixed(1)} ק״מ</div>`).join("");
+  body.innerHTML = stats.totalTrips
+    ? rows + `<div class="stats-cars"><div class="field-label">שימוש לפי רכב</div>${carRows}</div>`
+    : `<div class="empty">אין נסיעות בחודש הזה.</div>` + carRows;
+}
+function initStats() {
+  $("statsMonth").addEventListener("change", renderStats);
+  renderStats();
+}
+
 function showScreen(name) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
@@ -630,9 +996,11 @@ function resCard(r, withActions) {
     ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)}</div>` : ""}
     ${meta.length ? `<div class="res-meta">${esc(meta.join(" · "))}</div>` : ""}
     ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
+    ${r.returned_at ? `<div class="return-info">🔑 ${esc(returnInfoText(r))}</div>` : ""}
     ${love ? `<div class="love-banner"><div>${esc(love)}</div><div class="swap-decision">${esc(decision)}</div><button class="swap-btn" data-act="swap" data-id="${esc(r.id)}">להחליף רכבים</button></div>` : ""}
     ${withActions ? `<div class="res-actions">
       ${reservationCharges(r, reservations).some((e) => e.participant === r.participant) ? `<button class="chip-btn ${r.paid ? "paid" : ""}" data-act="paid" data-id="${esc(r.id)}">${r.paid ? "שולם ✓" : "סימון כשולם"}</button>` : ""}
+      ${canReportReturn(r, new Date()) ? `<button class="chip-btn return-btn" data-act="return" data-id="${esc(r.id)}">${r.returned_at ? "עדכון החזרה" : "החזרתי את הרכב"}</button>` : ""}
       <button class="chip-btn" data-act="edit" data-id="${esc(r.id)}">עריכה</button>
       <button class="chip-btn danger" data-act="delete" data-id="${esc(r.id)}">ביטול שריון</button>
     </div>` : ""}
@@ -658,6 +1026,11 @@ function render() {
         : "אין שריונים קרובים";
     }
   }
+  for (const car of ["chery", "suzi"]) {
+    const last = lastReturnFor(car, reservations);
+    const el = $(car + "Return");
+    if (el) el.textContent = last ? `החזרה אחרונה: ${returnInfoText(last)}` : "";
+  }
   $("upcomingList").innerHTML = upcoming.length
     ? upcoming.slice(0, 5).map((r) => resCard(r, true)).join("")
     : `<div class="empty">אין שריונים קרובים. אפשר לשריין בלחיצה על הכפתור למעלה.</div>`;
@@ -668,7 +1041,16 @@ function render() {
     const r = reservations.find((x) => String(x.id) === btn.dataset.id);
     if (!r) return;
     try {
-      if (btn.dataset.act === "edit") {
+      if (btn.dataset.act === "return") {
+        const ok = await requirePin(r.participant, {
+          title: `החזרת הרכב של ${r.participant}`,
+          text: `כדי לדווח על החזרת ${carName(carOf(r))} של ${r.participant}, הקישו את הקוד האישי של ${r.participant}.`,
+          wrongMessage: `קוד שגוי. זה השריון של ${r.participant}, ורק הוא/היא יכול/ה לדווח על ההחזרה. ההחזרה לא נשמרה.`,
+        });
+        if (!ok) return;
+        openReturnModal(r);
+        return;
+      } else if (btn.dataset.act === "edit") {
         const ok = await requirePin(r.participant, {
           title: `עריכת השריון של ${r.participant}`,
           text: `כדי לערוך את השריון של ${r.participant}, הקישו את הקוד האישי של ${r.participant}.`,
@@ -699,6 +1081,7 @@ function render() {
 }
 
 function renderAccounts() {
+  renderStats();
   const html = PARTICIPANTS.map((p) => {
     const mine = reservations.filter((r) => r.participant === p);
     if (UNCHARGED.has(p)) {
@@ -1115,6 +1498,9 @@ function initForm() {
   }));
 
   $("roundTrip").addEventListener("change", () => { if (chosenPlace) estimateRoute(); });
+  $("repeatWeekly").addEventListener("change", (e) => {
+    $("repeatWeeksBlock").classList.toggle("hidden", !e.target.checked);
+  });
   $("manualKm").addEventListener("input", updateCostPreview);
   $("saveBtn").addEventListener("click", saveBooking);
   $("cancelEditBtn").addEventListener("click", () => { resetBookingForm(); });
@@ -1198,6 +1584,9 @@ function startEdit(r) {
   }
   setModeUI();
   $("noteInput").value = r.note || "";
+  $("repeatBlock").classList.add("hidden");
+  $("repeatWeekly").checked = false;
+  $("repeatWeeksBlock").classList.add("hidden");
   $("bookTitle").textContent = "עריכת שריון";
   $("saveBtn").textContent = "שמירת עריכה";
   $("cancelEditBtn").classList.remove("hidden");
@@ -1231,6 +1620,10 @@ function resetBookingForm() {
   $("estimatePanel").classList.add("hidden");
   setModeUI();
   setHwyUI();
+  $("repeatBlock").classList.remove("hidden");
+  $("repeatWeekly").checked = false;
+  $("repeatWeeks").value = "4";
+  $("repeatWeeksBlock").classList.add("hidden");
   $("bookTitle").textContent = "שריון חדש";
   $("saveBtn").textContent = "שמירת שריון";
   $("cancelEditBtn").classList.add("hidden");
@@ -1252,8 +1645,9 @@ async function saveBooking() {
   if (km == null) return showBookError(mode === "manual" ? "הזינו כמה קילומטרים." : "בחרו יעד מההצעות וחכו לחישוב המסלול.");
 
   const isEdit = editingId != null;
+  const isSeries = !isEdit && $("repeatWeekly").checked;
   const conflict = findConflict(starts, ends, editingId);
-  if (conflict) {
+  if (conflict && !isSeries) {
     return showBookError(conflictMessage(conflict, isEdit));
   }
 
@@ -1293,8 +1687,31 @@ async function saveBooking() {
   const btn = $("saveBtn");
   btn.disabled = true; btn.textContent = "שומר…";
   try {
+    let seriesReport = null;
     if (isEdit) {
       await updateReservation(editingId, rec);
+    } else if (isSeries) {
+      const plan = planWeeklySeries(rec, reservations, $("repeatWeeks").value, maxDate);
+      const created = [];
+      const skipped = [...plan.skipped];
+      for (const item of plan.create) {
+        try {
+          const saved = await insertReservation(item);
+          if (!reservations.some((r) => String(r.id) === String(saved.id))) reservations.push(saved);
+          created.push(saved);
+        } catch (e) {
+          if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
+            skipped.push({ starts_at: item.starts_at, reason: `${carName(item.car)} כבר תפוס/ה בשעות האלה` });
+          } else {
+            throw e;
+          }
+        }
+      }
+      if (!created.length) {
+        showBookError("אף שריון בסדרה לא נוצר: כל השבועות מתנגשים או מעבר לחודש קדימה. דברו עם אבא כדי לתאם.");
+        return;
+      }
+      seriesReport = { created, skipped };
     } else {
       const saved = await insertReservation(rec);
       if (!reservations.some((r) => r.id === saved.id)) reservations.push(saved);
@@ -1303,7 +1720,17 @@ async function saveBooking() {
     resetBookingForm();
     render();
     showScreen("home");
-    alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅\n${carName(rec.car)} · ${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
+    if (seriesReport) {
+      const createdText = seriesReport.created
+        .map((r) => fmtDate(new Date(r.starts_at))).join("\n");
+      const skippedText = seriesReport.skipped.length
+        ? "\n\nדולגו:\n" + seriesReport.skipped
+          .map((s) => `${fmtDate(new Date(s.starts_at))} — ${s.reason}`).join("\n")
+        : "";
+      alert(`השריון הקבוע נשמר ✅\n${carName(rec.car)} · ${rec.participant} · ${fmtTime(starts)}–${fmtTime(ends)}\nנוצרו ${seriesReport.created.length} שריונים:\n${createdText}${skippedText}`);
+    } else {
+      alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅\n${carName(rec.car)} · ${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
+    }
   } catch (e) {
     if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
       let msg = isEdit
@@ -1333,6 +1760,9 @@ async function saveBooking() {
 async function init() {
   initSettings();
   initForm();
+  initReturnModal();
+  initSavedPlaces();
+  initStats();
   const banner = $("dbBanner");
   if (!hasDb) {
     banner.classList.remove("hidden");
@@ -1349,6 +1779,13 @@ async function init() {
     if (rb) rb.addEventListener("click", () => location.reload());
     reservations = [];
   }
+  try {
+    await loadSavedPlaces();
+  } catch (e) {
+    savedPlaces = [];
+    if (isSavedPlacesMissing(e)) savedPlaceMsg(SAVED_PLACES_MISSING_MSG, false);
+  }
+  renderSavedPlaces();
   if (hasDb && reservations.length && !("car" in reservations[0])) {
     banner.classList.remove("hidden");
     banner.textContent = "⚠️ מסד הנתונים עדיין לא עודכן לרכב השני (צ׳רי): צריך להריץ את מיגרציית ה-SQL ב-Supabase. עד אז שריונים קיימים מוצגים כסוזי ושמירת שריון חדש עלולה להיכשל.";

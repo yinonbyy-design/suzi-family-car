@@ -11,7 +11,7 @@
 <script>
 (function(){try{var c=localStorage.getItem("suzi-theme")||"system";var d=c==="dark"||(c==="system"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;}catch(e){document.documentElement.dataset.theme="light";}})();
 </script>
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
 <header class="appbar">
@@ -30,12 +30,14 @@
         <div class="car-note">הדלק בחינם</div>
         <div id="cheryStatus" class="car-status">טוען…</div>
         <div id="cheryNext" class="muted"></div>
+        <div id="cheryReturn" class="car-return muted small"></div>
       </div>
       <div class="card status-card car-card">
         <div class="car-name">🚗 סוזי</div>
         <div class="car-note">סוזוקי בלנו · חצי שקל לק״מ</div>
         <div id="suziStatus" class="car-status">טוען…</div>
         <div id="suziNext" class="muted"></div>
+        <div id="suziReturn" class="car-return muted small"></div>
       </div>
     </div>
     <button id="quickBook" class="btn primary big">+ שריון חדש</button>
@@ -80,6 +82,7 @@
       </div>
 
       <div id="destinationBlock" class="hidden">
+        <div id="savedPlaceChips" class="chips saved-chips"></div>
         <label class="field-label" for="destInput">יעד</label>
         <div class="search-wrap">
           <input type="text" id="destInput" placeholder="יישוב, צומת, שכונה, רחוב, עיר או מקום…" autocomplete="off">
@@ -106,6 +109,18 @@
         <input type="number" id="manualKm" min="0" step="0.1" inputmode="decimal" placeholder="למשל 80">
       </div>
 
+      <div id="repeatBlock">
+        <label class="check-row">
+          <input type="checkbox" id="repeatWeekly">
+          <span>שריון קבוע — חוזר כל שבוע באותו יום ובאותן שעות</span>
+        </label>
+        <div id="repeatWeeksBlock" class="hidden">
+          <label class="field-label" for="repeatWeeks">כמה שבועות בסך הכול? (2–8, עד חודש קדימה)</label>
+          <input type="number" id="repeatWeeks" min="2" max="8" step="1" inputmode="numeric" value="4">
+          <p class="muted small">שבוע שבו הרכב כבר תפוס יידלג, ובסיום תקבלו דיווח אילו תאריכים נוצרו ואילו דולגו. כל שריון בסדרה עצמאי לעריכה ולמחיקה עם סיסמה.</p>
+        </div>
+      </div>
+
       <label class="field-label" for="noteInput">הערה</label>
       <textarea id="noteInput" rows="2" placeholder="כתבו את המסלול שאתם נוסעים בו, למשל: נריה ← ירושלים ← נריה"></textarea>
 
@@ -126,6 +141,12 @@
   <section id="screen-accounts" class="screen">
     <h2>חשבונות</h2>
     <p class="muted">בצ׳רי הדלק בחינם. בסוזי חצי שקל לקילומטר לילדים. אגרת כביש 6, אם נבחרה, מתווספת בשני הרכבים. אבא ואמא לא מחויבים. כשצ׳רי וסוזי נוסעים במקביל, הדלק של סוזי מתחלק שווה בשווה בין שני הנהגים.</p>
+    <div class="card stats-card">
+      <div class="car-name">סטטיסטיקה חודשית</div>
+      <label class="field-label" for="statsMonth">חודש</label>
+      <select id="statsMonth" class="select-input"></select>
+      <div id="statsBody"></div>
+    </div>
     <div id="accountsList" class="list"></div>
   </section>
   <!-- הגדרות -->
@@ -139,6 +160,21 @@
       <div class="card">
         <div class="car-name">🚗 סוזי</div>
         <p>סוזוקי בלנו. חצי שקל לקילומטר לילדים, בתוספת אגרת כביש 6 אם נבחרה. אבא ואמא לא מחויבים.</p>
+      </div>
+      <div class="card">
+        <div class="car-name">מקומות שמורים</div>
+        <p>שמרו מקומות קבועים כמו בית ספר או סבתא. בשריון לפי יעד הם יופיעו ככפתורים מעל החיפוש, ולחיצה עליהם תחשב את המסלול.</p>
+        <label class="field-label" for="savedPlaceName">שם קצר למקום</label>
+        <input type="text" id="savedPlaceName" placeholder="למשל: בית ספר, סבתא, עבודה" autocomplete="off">
+        <label class="field-label" for="savedPlaceSearch">חיפוש היעד</label>
+        <div class="search-wrap">
+          <input type="text" id="savedPlaceSearch" placeholder="יישוב, צומת, שכונה, רחוב, עיר או מקום…" autocomplete="off">
+          <div id="savedPlaceSuggestions" class="suggestions hidden"></div>
+        </div>
+        <div id="savedPlaceChosen" class="muted small"></div>
+        <div id="savedPlaceMsg" class="hidden"></div>
+        <button id="savedPlaceAddBtn" class="btn primary big" type="button">הוספת מקום שמור</button>
+        <div id="savedPlacesList" class="list saved-list"></div>
       </div>
       <div class="card">
         <div class="car-name">תצוגה</div>
@@ -184,6 +220,34 @@
   <button data-screen="settings" class="nav-btn"><span class="nav-icon">⚙️</span>הגדרות</button>
 </nav>
 
+<!-- מודאל החזרת רכב -->
+<div id="returnModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="returnTitle">
+  <div class="pin-card return-card">
+    <h2 id="returnTitle">החזרתי את הרכב</h2>
+    <p id="returnText" class="muted"></p>
+    <label class="field-label">כמה דלק נשאר?</label>
+    <div id="fuelSegment" class="chips">
+      <button type="button" class="chip" data-fuel="full">מלא</button>
+      <button type="button" class="chip" data-fuel="three_quarters">שלושה רבעים</button>
+      <button type="button" class="chip" data-fuel="half">חצי</button>
+      <button type="button" class="chip" data-fuel="quarter">רבע</button>
+      <button type="button" class="chip" data-fuel="almost_empty">כמעט ריק</button>
+    </div>
+    <label class="field-label">הרכב נקי?</label>
+    <div class="segmented" id="cleanSegment">
+      <button type="button" data-clean="1" class="seg">כן, נקי</button>
+      <button type="button" data-clean="0" class="seg">לא נקי</button>
+    </div>
+    <label class="field-label" for="keyLocationInput">איפה המפתח?</label>
+    <input type="text" id="keyLocationInput" placeholder="למשל: על השולחן בכניסה" autocomplete="off">
+    <label class="field-label" for="returnNoteInput">הערה על ההחזרה</label>
+    <textarea id="returnNoteInput" rows="2" placeholder="משהו שהנהג הבא צריך לדעת?"></textarea>
+    <div id="returnError" class="error hidden"></div>
+    <button id="returnSaveBtn" class="btn primary big" type="button">שמירת החזרה</button>
+    <button id="returnCancelBtn" class="btn big pin-cancel" type="button">ביטול</button>
+  </div>
+</div>
+
 <!-- מודאל קוד אישי -->
 <div id="pinModal" class="pin-modal hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
   <div class="pin-card">
@@ -201,7 +265,7 @@
   </div>
 </div>
 
-<script src="config.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="config.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
