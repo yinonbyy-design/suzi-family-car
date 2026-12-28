@@ -69,3 +69,6 @@ input:focus,textarea:focus{outline:2px solid var(--blue);outline-offset:1px;bord
 .account-head{display:flex;justify-content:space-between;align-items:baseline}
 .account-total{font-size:1.25rem;font-weight:800;color:var(--blue-dark)}
 .empty{text-align:center;color:var(--muted);padding:26px 10px}
+
+#cancelEditBtn{background:#e8eff6;color:var(--blue-dark)}
+.res-actions{flex-wrap:wrap}

@@ -13,6 +13,8 @@ let mode = "manual";
 let viaHighway6 = false;
 let chosenPlace = null;   // {label, lat, lon, kind}
 let lastEstimate = null;  // {km, toll, oneWayKm, returnKm, roads, minutes, warning}
+let editingId = null;     // id של שריון בעריכה, או null לשריון חדש
+let editingOriginal = null; // עותק השריון המקורי בזמן עריכה
 
 /* ---------- שכבת נתונים ---------- */
 const LS_KEY = "suzi-reservations-local";
@@ -94,7 +96,7 @@ function showScreen(name) {
   window.scrollTo({ top: 0 });
 }
 document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
-$("quickBook").addEventListener("click", () => showScreen("book"));
+$("quickBook").addEventListener("click", () => { resetBookingForm(); showScreen("book"); });
 
 function resCard(r, withActions) {
   const start = new Date(r.starts_at), end = new Date(r.ends_at);
@@ -111,6 +113,7 @@ function resCard(r, withActions) {
     ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
     ${withActions ? `<div class="res-actions">
       ${!UNCHARGED.has(r.participant) ? `<button class="chip-btn ${r.paid ? "paid" : ""}" data-act="paid" data-id="${esc(r.id)}">${r.paid ? "שולם ✓" : "סימון כשולם"}</button>` : ""}
+      <button class="chip-btn" data-act="edit" data-id="${esc(r.id)}">עריכה</button>
       <button class="chip-btn danger" data-act="delete" data-id="${esc(r.id)}">ביטול שריון</button>
     </div>` : ""}
   </div>`;
@@ -134,7 +137,7 @@ function render() {
       : "אין שריונים קרובים";
   }
   $("upcomingList").innerHTML = upcoming.length
-    ? upcoming.slice(0, 5).map((r) => resCard(r, false)).join("")
+    ? upcoming.slice(0, 5).map((r) => resCard(r, true)).join("")
     : `<div class="empty">אין שריונים קרובים. אפשר לשריין בלחיצה על הכפתור למעלה.</div>`;
   const all = [...reservations].sort((a, b) => new Date(b.starts_at) - new Date(a.starts_at));
   $("allList").innerHTML = all.length ? all.map((r) => resCard(r, true)).join("") : `<div class="empty">עדיין אין שריונים.</div>`;
@@ -143,9 +146,13 @@ function render() {
     const r = reservations.find((x) => String(x.id) === btn.dataset.id);
     if (!r) return;
     try {
-      if (btn.dataset.act === "delete") {
+      if (btn.dataset.act === "edit") {
+        startEdit(r);
+        return;
+      } else if (btn.dataset.act === "delete") {
         if (!confirm(`לבטל את השריון של ${r.participant}?`)) return;
         await deleteReservation(r.id);
+        if (String(editingId) === String(r.id)) resetBookingForm();
       } else {
         await updateReservation(r.id, { paid: !r.paid });
       }
@@ -437,7 +444,14 @@ function nearestInterchange(pt) {
 }
 
 async function estimateRoute() {
-  if (!chosenPlace) return;
+  if (!chosenPlace || chosenPlace.lat == null || chosenPlace.lon == null) {
+    if (chosenPlace) {
+      const panel = $("estimatePanel");
+      panel.classList.remove("hidden");
+      panel.innerHTML = "כדי לחשב את המסלול מחדש, בחרו את היעד מההצעות בחיפוש.";
+    }
+    return;
+  }
   const panel = $("estimatePanel");
   panel.classList.remove("hidden");
   panel.innerHTML = "מחשב מסלול בדרכים מותרות…";
@@ -491,8 +505,15 @@ function currentKmAndToll() {
     const km = parseFloat($("manualKm").value);
     return { km: Number.isFinite(km) && km > 0 ? km : null, toll: 0 };
   }
-  if (!lastEstimate) return { km: null, toll: 0 };
-  return { km: lastEstimate.km, toll: lastEstimate.toll };
+  if (lastEstimate) return { km: lastEstimate.km, toll: lastEstimate.toll };
+  if (editingOriginal && editingOriginal.destination
+      && $("destInput").value.trim() === editingOriginal.destination
+      && viaHighway6 === Boolean(editingOriginal.via_highway6)
+      && $("roundTrip").checked === Boolean(editingOriginal.round_trip)
+      && editingOriginal.km != null) {
+    return { km: +editingOriginal.km, toll: +editingOriginal.toll || 0 };
+  }
+  return { km: null, toll: 0 };
 }
 
 function updateCostPreview() {
@@ -542,12 +563,119 @@ function initForm() {
   $("roundTrip").addEventListener("change", () => { if (chosenPlace) estimateRoute(); });
   $("manualKm").addEventListener("input", updateCostPreview);
   $("saveBtn").addEventListener("click", saveBooking);
+  $("cancelEditBtn").addEventListener("click", () => { resetBookingForm(); });
 }
 
 function showBookError(msg) {
   const el = $("bookError");
   el.textContent = msg;
   el.classList.toggle("hidden", !msg);
+}
+
+
+/* ---------- עריכת שריון ---------- */
+function findConflict(starts, ends, excludeId) {
+  return reservations.find((r) =>
+    String(r.id) !== String(excludeId)
+    && starts < new Date(r.ends_at) && ends > new Date(r.starts_at)) || null;
+}
+
+function conflictMessage(conflict, isEdit) {
+  const when = `${fmtDate(new Date(conflict.starts_at))} בשעות ${fmtTime(new Date(conflict.starts_at))}–${fmtTime(new Date(conflict.ends_at))}`;
+  return isEdit
+    ? `אי אפשר לערוך: סוזי כבר תפוסה על ידי ${conflict.participant} ב${when}. דברו עם אבא כדי לתאם. העריכה לא נשמרה.`
+    : `סוזי כבר תפוסה על ידי ${conflict.participant} ב${when}. דברו עם אבא כדי לתאם. השריון לא נשמר.`;
+}
+
+function setModeUI() {
+  $("modeSegment").querySelectorAll(".seg").forEach((x) => x.classList.toggle("active", x.dataset.mode === mode));
+  $("destinationBlock").classList.toggle("hidden", mode !== "destination");
+  $("manualBlock").classList.toggle("hidden", mode !== "manual");
+}
+
+function setHwyUI() {
+  $("hwySegment").querySelectorAll(".seg").forEach((x) => x.classList.toggle("active", (x.dataset.hwy === "1") === viaHighway6));
+}
+
+function localDateValue(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function localTimeValue(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function startEdit(r) {
+  editingId = r.id;
+  editingOriginal = { ...r };
+  selectedParticipant = r.participant;
+  $("participantChips").querySelectorAll(".chip").forEach((x) =>
+    x.classList.toggle("active", x.dataset.p === r.participant));
+  const starts = new Date(r.starts_at), ends = new Date(r.ends_at);
+  $("dateInput").value = localDateValue(starts);
+  $("startInput").value = localTimeValue(starts);
+  $("endInput").value = localTimeValue(ends);
+  viaHighway6 = Boolean(r.via_highway6);
+  setHwyUI();
+  $("roundTrip").checked = Boolean(r.round_trip);
+  chosenPlace = null;
+  lastEstimate = null;
+  $("suggestions").classList.add("hidden");
+  $("searchMsg").textContent = "";
+  if (r.destination) {
+    mode = "destination";
+    $("destInput").value = r.destination;
+    $("manualKm").value = "";
+    const panel = $("estimatePanel");
+    panel.classList.remove("hidden");
+    panel.innerHTML = r.km != null
+      ? `קילומטרים קיימים: <b>${(+r.km).toFixed(1)} ק״מ</b>${r.via_highway6 ? ` · דרך כביש 6, אגרה משוערת ${fmtMoney(+r.toll || 0)}` : ""}. אם לא תשנו יעד/כביש 6/הלוך־חזור, החישוב יישאר כמות שהוא. לחישוב מחדש בחרו יעד מההצעות.`
+      : "בחרו את היעד מההצעות כדי לחשב קילומטרים.";
+  } else {
+    mode = "manual";
+    $("destInput").value = "";
+    $("manualKm").value = r.km != null ? r.km : "";
+    $("estimatePanel").classList.add("hidden");
+  }
+  setModeUI();
+  $("noteInput").value = r.note || "";
+  $("bookTitle").textContent = "עריכת שריון";
+  $("saveBtn").textContent = "שמירת עריכה";
+  $("cancelEditBtn").classList.remove("hidden");
+  showBookError("");
+  updateCostPreview();
+  showScreen("book");
+}
+
+function resetBookingForm() {
+  editingId = null;
+  editingOriginal = null;
+  selectedParticipant = null;
+  $("participantChips").querySelectorAll(".chip").forEach((x) => x.classList.remove("active"));
+  const today = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  $("dateInput").value = localDateValue(today);
+  $("startInput").value = `${pad(today.getHours())}:00`;
+  $("endInput").value = `${pad(Math.min(23, today.getHours() + 2))}:00`;
+  mode = "manual";
+  viaHighway6 = false;
+  chosenPlace = null;
+  lastEstimate = null;
+  $("destInput").value = "";
+  $("manualKm").value = "";
+  $("noteInput").value = "";
+  $("roundTrip").checked = true;
+  $("suggestions").classList.add("hidden");
+  $("searchMsg").textContent = "";
+  $("estimatePanel").classList.add("hidden");
+  setModeUI();
+  setHwyUI();
+  $("bookTitle").textContent = "שריון חדש";
+  $("saveBtn").textContent = "שמירת שריון";
+  $("cancelEditBtn").classList.add("hidden");
+  showBookError("");
+  updateCostPreview();
 }
 
 async function saveBooking() {
@@ -563,9 +691,10 @@ async function saveBooking() {
   const { km, toll } = currentKmAndToll();
   if (km == null) return showBookError(mode === "manual" ? "הזינו כמה קילומטרים." : "בחרו יעד מההצעות וחכו לחישוב המסלול.");
 
-  const conflict = reservations.find((r) => starts < new Date(r.ends_at) && ends > new Date(r.starts_at));
+  const isEdit = editingId != null;
+  const conflict = findConflict(starts, ends, editingId);
   if (conflict) {
-    return showBookError(`סוזי כבר תפוסה על ידי ${conflict.participant} ב${fmtDate(new Date(conflict.starts_at))} בשעות ${fmtTime(new Date(conflict.starts_at))}–${fmtTime(new Date(conflict.ends_at))}. דברו עם אבא כדי לתאם. השריון לא נשמר.`);
+    return showBookError(conflictMessage(conflict, isEdit));
   }
 
   const cost = UNCHARGED.has(selectedParticipant) ? 0 : km * PRICE_PER_KM + toll;
@@ -580,28 +709,42 @@ async function saveBooking() {
     via_highway6: mode === "destination" && viaHighway6,
     round_trip: mode === "destination" ? $("roundTrip").checked : false,
     note: $("noteInput").value.trim() || null,
-    paid: false,
+    paid: isEdit && editingOriginal ? Boolean(editingOriginal.paid) : false,
   };
   const btn = $("saveBtn");
   btn.disabled = true; btn.textContent = "שומר…";
   try {
-    const saved = await insertReservation(rec);
-    if (!reservations.some((r) => r.id === saved.id)) reservations.push(saved);
+    if (isEdit) {
+      await updateReservation(editingId, rec);
+    } else {
+      const saved = await insertReservation(rec);
+      if (!reservations.some((r) => r.id === saved.id)) reservations.push(saved);
+    }
     reservations.sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+    resetBookingForm();
     render();
     showScreen("home");
-    alert(`השריון נשמר ✅\n${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
+    alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅\n${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
   } catch (e) {
     if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
-      showBookError("סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. השריון לא נשמר.");
-      try { await loadReservations(); render(); } catch { /* ignore */ }
+      let msg = isEdit
+        ? "אי אפשר לערוך: סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. העריכה לא נשמרה."
+        : "סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. השריון לא נשמר.";
+      try {
+        await loadReservations();
+        const c = findConflict(starts, ends, editingId);
+        if (c) msg = conflictMessage(c, isEdit);
+        render();
+      } catch { /* ignore */ }
+      showBookError(msg);
     } else if (e.status === 404 || /relation|does not exist|PGRST/i.test(e.body || "")) {
       showBookError("מסד הנתונים עדיין לא מוכן: צריך להריץ את supabase-schema.sql ב-Supabase (ראו README).");
     } else {
       showBookError("השמירה נכשלה. בדקו חיבור ונסו שוב.\n" + e.message);
     }
   } finally {
-    btn.disabled = false; btn.textContent = "שמירת שריון";
+    btn.disabled = false;
+    btn.textContent = editingId != null ? "שמירת עריכה" : "שמירת שריון";
   }
 }
 
