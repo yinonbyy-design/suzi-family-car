@@ -259,7 +259,7 @@ const verifiedParticipants = new Set();
 const PIN_RE = /^[0-9]{4,10}$/;
 function isValidPin(pin) { return typeof pin === "string" && PIN_RE.test(pin); }
 function isPinRpcMissing(e) {
-  return e && (e.status === 404 || /PGRST202|has_pin|set_pin|verify_pin|participant_pins|schema cache/i.test(e.body || e.message || ""));
+  return e && (e.status === 404 || /PGRST202|has_pin|set_pin|verify_pin|change_pin|participant_pins|schema cache/i.test(e.body || e.message || ""));
 }
 const PIN_MISSING_MSG = "מערכת הקוד האישי עדיין לא הותקנה במסד הנתונים: צריך להריץ את מיגרציית ה-SQL של הקודים האישיים ב-Supabase, ואז לנסות שוב. הפעולה לא בוצעה.";
 // זרימת הקוד, עם api מוזרק כדי שאפשר יהיה לבדוק ב-Node עם mock.
@@ -336,6 +336,50 @@ async function requirePinIfSetFlow(participant, opts, api, verified) {
   if (!has) return true;
   return requirePinFlow(participant, opts, api, verified);
 }
+// עריכת קוד מההגדרות. api: { has(p), set(p,pin), change(p,oldPin,newPin) }
+// מחזיר { ok, created, message }. בהצלחה מנקה אימות סשן של המשתתף.
+async function changePinFlow(participant, currentPin, newPin, confirmPin, api, verified) {
+  if (!participant) return { ok: false, message: "בחרו קודם של מי הקוד." };
+  if (!isValidPin(newPin)) return { ok: false, message: "הקוד החדש חייב להיות 4–10 ספרות. הקוד לא שונה." };
+  if (newPin !== confirmPin) return { ok: false, message: "הקודים החדשים לא זהים. הקישו את אותו קוד פעמיים. הקוד לא שונה." };
+  let has;
+  try {
+    has = await api.has(participant);
+  } catch (e) {
+    return { ok: false, message: isPinRpcMissing(e) ? PIN_MISSING_MSG
+      : "לא הצלחנו לבדוק את הקוד האישי. בדקו חיבור ונסו שוב. הקוד לא שונה." };
+  }
+  if (!has) {
+    // עדיין אין קוד: מגדירים קוד ראשון מההגדרות.
+    let created;
+    try {
+      created = await api.set(participant, newPin);
+    } catch (e) {
+      return { ok: false, message: isPinRpcMissing(e) ? PIN_MISSING_MSG
+        : "שמירת הקוד נכשלה. בדקו חיבור ונסו שוב. הקוד לא נשמר." };
+    }
+    if (!created) {
+      return { ok: false, message: `ל${participant} כבר הוגדר קוד אישי בינתיים. הזינו את הקוד הנוכחי כדי לשנות אותו.` };
+    }
+    verified.delete(participant);
+    return { ok: true, created: true, message: `הקוד האישי של ${participant} הוגדר בהצלחה ✅` };
+  }
+  if (!isValidPin(currentPin)) {
+    return { ok: false, message: `הזינו את הקוד הנוכחי של ${participant} כדי לשנות אותו. הקוד לא שונה.` };
+  }
+  let changed;
+  try {
+    changed = await api.change(participant, currentPin, newPin);
+  } catch (e) {
+    return { ok: false, message: isPinRpcMissing(e) ? PIN_MISSING_MSG
+      : "שינוי הקוד נכשל. בדקו חיבור ונסו שוב. הקוד לא שונה." };
+  }
+  if (!changed) {
+    return { ok: false, message: `הקוד הנוכחי של ${participant} שגוי. הקוד לא שונה.` };
+  }
+  verified.delete(participant);
+  return { ok: true, created: false, message: `הקוד האישי של ${participant} שונה בהצלחה ✅` };
+}
 /* PIN-LOGIC-END */
 
 async function pinRpc(name, args) {
@@ -345,6 +389,7 @@ const pinApi = {
   has: (participant) => pinRpc("has_pin", { p_participant: participant }),
   set: (participant, pin) => pinRpc("set_pin", { p_participant: participant, p_pin: pin }),
   verify: (participant, pin) => pinRpc("verify_pin", { p_participant: participant, p_pin: pin }),
+  change: (participant, oldPin, newPin) => pinRpc("change_pin", { p_participant: participant, p_old_pin: oldPin, p_new_pin: newPin }),
   ask: askPinModal,
   notify: (msg) => alert(msg),
 };
@@ -436,6 +481,129 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closePinModal(null);
   if (e.key === "Enter") $("pinOkBtn").click();
 });
+
+/* ---------- תצוגה: בהיר / כהה / לפי המכשיר ---------- */
+/* THEME-LOGIC-START */
+const THEME_KEY = "suzi-theme";
+function normalizeThemeChoice(choice) {
+  return ["system", "light", "dark"].includes(choice) ? choice : "system";
+}
+function resolveTheme(choice, systemDark) {
+  const c = normalizeThemeChoice(choice);
+  if (c === "dark") return "dark";
+  if (c === "light") return "light";
+  return systemDark ? "dark" : "light";
+}
+/* THEME-LOGIC-END */
+function systemPrefersDark() {
+  return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+function applyTheme(choice, save) {
+  const c = normalizeThemeChoice(choice);
+  const resolved = resolveTheme(c, systemPrefersDark());
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themeChoice = c;
+  if (save) { try { localStorage.setItem(THEME_KEY, c); } catch { /* לא קריטי */ } }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", resolved === "dark" ? "#0d3d5c" : "#0b5fa5");
+  document.querySelectorAll("#themeSegment .seg").forEach((s) =>
+    s.classList.toggle("active", s.dataset.themeChoice === c));
+  return resolved;
+}
+function initTheme() {
+  let saved = "system";
+  try { saved = localStorage.getItem(THEME_KEY) || "system"; } catch { /* ignore */ }
+  applyTheme(saved, false);
+  if (window.matchMedia) {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      if (normalizeThemeChoice(document.documentElement.dataset.themeChoice) === "system") {
+        applyTheme("system", false);
+      }
+    };
+    if (mq.addEventListener) mq.addEventListener("change", onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+  document.querySelectorAll("#themeSegment .seg").forEach((s) =>
+    s.addEventListener("click", () => applyTheme(s.dataset.themeChoice, true)));
+}
+
+/* ---------- הגדרות: עריכת קוד אישי ---------- */
+let pinEditParticipant = null;
+let pinEditHasPin = null; // true/false/null=עדיין לא ידוע
+function pinEditShowMsg(msg, ok) {
+  const el = $("pinEditMsg");
+  el.textContent = msg || "";
+  el.className = msg ? (ok ? "success" : "error") : "hidden";
+}
+async function refreshPinEditMode() {
+  const form = $("pinEditForm");
+  if (!pinEditParticipant) { form.classList.add("hidden"); return; }
+  form.classList.remove("hidden");
+  pinEditShowMsg("", false);
+  if (!hasDb) {
+    pinEditHasPin = null;
+    $("pinCurrentBlock").classList.remove("hidden");
+    $("pinEditHint").textContent = "האפליקציה במצב מקומי בלי מסד נתונים, אז אי אפשר לערוך קודים כרגע.";
+    $("pinEditBtn").disabled = true;
+    return;
+  }
+  $("pinEditBtn").disabled = false;
+  $("pinEditHint").textContent = "בודק אם כבר יש קוד…";
+  try {
+    pinEditHasPin = Boolean(await pinApi.has(pinEditParticipant));
+  } catch (e) {
+    pinEditHasPin = null;
+    $("pinEditHint").textContent = "";
+    pinEditShowMsg(isPinRpcMissing(e) ? PIN_MISSING_MSG
+      : "לא הצלחנו לבדוק אם יש קוד. בדקו חיבור ונסו שוב.", false);
+    return;
+  }
+  $("pinCurrentBlock").classList.toggle("hidden", !pinEditHasPin);
+  $("pinNewLabel").textContent = pinEditHasPin ? "קוד חדש (4–10 ספרות)" : "בחירת קוד אישי (4–10 ספרות)";
+  $("pinEditBtn").textContent = pinEditHasPin ? "שינוי קוד" : "הגדרת קוד";
+  $("pinEditHint").textContent = pinEditHasPin
+    ? `ל${pinEditParticipant} כבר יש קוד אישי. כדי לשנות אותו, הזינו את הקוד הנוכחי ואז קוד חדש.`
+    : `ל${pinEditParticipant} עדיין אין קוד אישי. אפשר להגדיר אותו כאן.`;
+}
+function initSettings() {
+  initTheme();
+  const chips = $("pinEditChips");
+  chips.innerHTML = PARTICIPANTS.map((name) =>
+    `<button type="button" class="chip" data-pin-participant="${esc(name)}">${esc(name)}</button>`).join("");
+  chips.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
+    pinEditParticipant = c.dataset.pinParticipant;
+    chips.querySelectorAll(".chip").forEach((x) => x.classList.toggle("active", x === c));
+    $("pinCurrentInput").value = "";
+    $("pinNewInput").value = "";
+    $("pinNewConfirmInput").value = "";
+    refreshPinEditMode();
+  }));
+  $("pinEditBtn").addEventListener("click", async () => {
+    if (!pinEditParticipant) return pinEditShowMsg("בחרו קודם של מי הקוד.", false);
+    if (!hasDb) return pinEditShowMsg("האפליקציה במצב מקומי בלי מסד נתונים, אז אי אפשר לערוך קודים כרגע.", false);
+    const btn = $("pinEditBtn");
+    btn.disabled = true;
+    try {
+      const result = await changePinFlow(
+        pinEditParticipant,
+        $("pinCurrentInput").value.trim(),
+        $("pinNewInput").value.trim(),
+        $("pinNewConfirmInput").value.trim(),
+        pinApi, verifiedParticipants);
+      pinEditShowMsg(result.message, result.ok);
+      if (result.ok) {
+        $("pinCurrentInput").value = "";
+        $("pinNewInput").value = "";
+        $("pinNewConfirmInput").value = "";
+        await refreshPinEditMode();
+        pinEditShowMsg(result.message, true);
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
 
 function showScreen(name) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
@@ -1163,6 +1331,7 @@ async function saveBooking() {
 
 /* ---------- אתחול ---------- */
 async function init() {
+  initSettings();
   initForm();
   const banner = $("dbBanner");
   if (!hasDb) {

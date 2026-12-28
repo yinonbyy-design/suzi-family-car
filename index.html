@@ -8,6 +8,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon.svg">
+<script>
+(function(){try{var c=localStorage.getItem("suzi-theme")||"system";var d=c==="dark"||(c==="system"&&window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;}catch(e){document.documentElement.dataset.theme="light";}})();
+</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -138,8 +141,32 @@
         <p>סוזוקי בלנו. חצי שקל לקילומטר לילדים, בתוספת אגרת כביש 6 אם נבחרה. אבא ואמא לא מחויבים.</p>
       </div>
       <div class="card">
+        <div class="car-name">תצוגה</div>
+        <p>בחרו איך האפליקציה תיראה בטלפון הזה. הבחירה נשמרת במכשיר.</p>
+        <div class="segmented" id="themeSegment">
+          <button type="button" data-theme-choice="system" class="seg active">לפי המכשיר</button>
+          <button type="button" data-theme-choice="light" class="seg">בהיר</button>
+          <button type="button" data-theme-choice="dark" class="seg">כהה</button>
+        </div>
+      </div>
+      <div class="card">
         <div class="car-name">קוד אישי</div>
         <p>לכל בן משפחה יש קוד אישי משלו, שבוחרים בפעם הראשונה. אפשר לשריין לכולם בלי קוד, אבל לערוך או למחוק שריון אפשר רק עם הקוד האישי של מי שהשריון על שמו, והחלפת רכבים בין שני שריונים חופפים דורשת את הקודים של שני הנהגים. שכחתם את הקוד? דברו עם אבא לאיפוס.</p>
+        <label class="field-label">עריכת הקוד האישי — של מי?</label>
+        <div id="pinEditChips" class="chips"></div>
+        <div id="pinEditForm" class="hidden">
+          <p id="pinEditHint" class="muted small"></p>
+          <div id="pinCurrentBlock">
+            <label class="field-label" for="pinCurrentInput">הקוד הנוכחי</label>
+            <input type="password" id="pinCurrentInput" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="••••">
+          </div>
+          <label class="field-label" for="pinNewInput" id="pinNewLabel">קוד חדש (4–10 ספרות)</label>
+          <input type="password" id="pinNewInput" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="••••">
+          <label class="field-label" for="pinNewConfirmInput">הקישו את הקוד החדש שוב לאימות</label>
+          <input type="password" id="pinNewConfirmInput" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="••••">
+          <div id="pinEditMsg" class="hidden"></div>
+          <button id="pinEditBtn" class="btn primary big" type="button">שינוי קוד</button>
+        </div>
       </div>
       <div class="card">
         <div class="car-name">נוסעים במקביל?</div>
