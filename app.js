@@ -1,0 +1,618 @@
+"use strict";
+/* שריון סוזי — גרסה עצמאית ל-GitHub Pages + Supabase */
+const CFG = window.SUZI_CONFIG || {};
+const PARTICIPANTS = ["אבא", "אמא", "רננה", "אלישיב", "איתי", "ינון"];
+const UNCHARGED = new Set(["אבא", "אמא"]);
+const PRICE_PER_KM = 0.5;
+const HOME = { label: "הרימון 6, נריה", lat: 31.9556897, lon: 35.1249119 };
+const hasDb = Boolean(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
+
+let reservations = [];
+let selectedParticipant = null;
+let mode = "destination";
+let viaHighway6 = false;
+let chosenPlace = null;   // {label, lat, lon, kind}
+let lastEstimate = null;  // {km, toll, oneWayKm, returnKm, roads, minutes, warning}
+
+/* ---------- שכבת נתונים ---------- */
+const LS_KEY = "suzi-reservations-local";
+function lsLoad() { try { return JSON.parse(localStorage.getItem(LS_KEY) || "[]"); } catch { return []; } }
+function lsSave() { localStorage.setItem(LS_KEY, JSON.stringify(reservations)); }
+
+async function sbFetch(path, options = {}) {
+  const res = await fetch(`${CFG.SUPABASE_URL}/rest/v1/${path}`, {
+    ...options,
+    headers: {
+      apikey: CFG.SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${CFG.SUPABASE_ANON_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    const err = new Error(`Supabase ${res.status}: ${text.slice(0, 300)}`);
+    err.status = res.status; err.body = text;
+    throw err;
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+async function loadReservations() {
+  if (hasDb) {
+    reservations = await sbFetch("reservations?select=*&order=starts_at.asc");
+  } else {
+    reservations = lsLoad();
+  }
+  reservations.sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+}
+
+async function insertReservation(rec) {
+  if (hasDb) {
+    const rows = await sbFetch("reservations", { method: "POST", body: JSON.stringify(rec) });
+    return rows[0];
+  }
+  rec.id = "local-" + Date.now();
+  reservations.push(rec); lsSave();
+  return rec;
+}
+
+async function updateReservation(id, patch) {
+  if (hasDb) await sbFetch(`reservations?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+  const r = reservations.find((x) => x.id === id);
+  if (r) Object.assign(r, patch);
+  if (!hasDb) lsSave();
+}
+
+async function deleteReservation(id) {
+  if (hasDb) await sbFetch(`reservations?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+  reservations = reservations.filter((x) => x.id !== id);
+  if (!hasDb) lsSave();
+}
+
+/* ---------- עזרי תצוגה ---------- */
+const $ = (id) => document.getElementById(id);
+const fmtDate = (d) => new Intl.DateTimeFormat("he-IL", { weekday: "long", day: "numeric", month: "long" }).format(d);
+const fmtTime = (d) => new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minute: "2-digit" }).format(d);
+const fmtMoney = (n) => "₪" + (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, "");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function showScreen(name) {
+  document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => showScreen(b.dataset.screen)));
+$("quickBook").addEventListener("click", () => showScreen("book"));
+
+function resCard(r, withActions) {
+  const start = new Date(r.starts_at), end = new Date(r.ends_at);
+  const sameDay = start.toDateString() === end.toDateString();
+  const when = `${fmtDate(start)} · ${fmtTime(start)}–${sameDay ? fmtTime(end) : fmtDate(end) + " " + fmtTime(end)}`;
+  const meta = [];
+  if (r.km != null) meta.push(`${(+r.km).toFixed(1)} ק״מ${r.round_trip ? " (הלוך־חזור)" : ""}`);
+  if (r.via_highway6) meta.push(`דרך כביש 6 · אגרה משוערת ${fmtMoney(+r.toll || 0)}`);
+  if (!UNCHARGED.has(r.participant) && r.cost != null) meta.push(`חיוב ${fmtMoney(+r.cost)}${r.paid ? " · שולם ✓" : ""}`);
+  return `<div class="res-card">
+    <div class="res-head"><span class="res-who">${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
+    ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)}</div>` : ""}
+    ${meta.length ? `<div class="res-meta">${esc(meta.join(" · "))}</div>` : ""}
+    ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
+    ${withActions ? `<div class="res-actions">
+      ${!UNCHARGED.has(r.participant) ? `<button class="chip-btn ${r.paid ? "paid" : ""}" data-act="paid" data-id="${esc(r.id)}">${r.paid ? "שולם ✓" : "סימון כשולם"}</button>` : ""}
+      <button class="chip-btn danger" data-act="delete" data-id="${esc(r.id)}">ביטול שריון</button>
+    </div>` : ""}
+  </div>`;
+}
+
+function render() {
+  const now = new Date();
+  const current = reservations.find((r) => new Date(r.starts_at) <= now && now < new Date(r.ends_at));
+  const upcoming = reservations.filter((r) => new Date(r.ends_at) > now);
+  const statusEl = $("carStatus");
+  if (current) {
+    statusEl.textContent = `סוזי אצל ${current.participant} 🚗`;
+    statusEl.className = "car-status taken";
+    $("nextReservation").textContent = `עד ${fmtTime(new Date(current.ends_at))}${current.destination ? " · " + current.destination : ""}`;
+  } else {
+    statusEl.textContent = "סוזי פנויה ✅";
+    statusEl.className = "car-status free";
+    const next = upcoming[0];
+    $("nextReservation").textContent = next
+      ? `השריון הבא: ${next.participant}, ${fmtDate(new Date(next.starts_at))} בשעה ${fmtTime(new Date(next.starts_at))}`
+      : "אין שריונים קרובים";
+  }
+  $("upcomingList").innerHTML = upcoming.length
+    ? upcoming.slice(0, 5).map((r) => resCard(r, false)).join("")
+    : `<div class="empty">אין שריונים קרובים. אפשר לשריין בלחיצה על הכפתור למעלה.</div>`;
+  const all = [...reservations].sort((a, b) => new Date(b.starts_at) - new Date(a.starts_at));
+  $("allList").innerHTML = all.length ? all.map((r) => resCard(r, true)).join("") : `<div class="empty">עדיין אין שריונים.</div>`;
+  renderAccounts();
+  document.querySelectorAll("[data-act]").forEach((btn) => btn.addEventListener("click", async () => {
+    const r = reservations.find((x) => String(x.id) === btn.dataset.id);
+    if (!r) return;
+    try {
+      if (btn.dataset.act === "delete") {
+        if (!confirm(`לבטל את השריון של ${r.participant}?`)) return;
+        await deleteReservation(r.id);
+      } else {
+        await updateReservation(r.id, { paid: !r.paid });
+      }
+      render();
+    } catch (e) { alert("הפעולה נכשלה. בדקו חיבור ונסו שוב.\n" + e.message); }
+  }));
+}
+
+function renderAccounts() {
+  const html = PARTICIPANTS.map((p) => {
+    const mine = reservations.filter((r) => r.participant === p);
+    if (UNCHARGED.has(p)) {
+      return `<div class="res-card"><div class="account-head"><span class="res-who">${p}</span><span class="muted">לא מחויב/ת</span></div>
+        <div class="res-meta">${mine.length} נסיעות רשומות</div></div>`;
+    }
+    const unpaid = mine.filter((r) => !r.paid);
+    const total = unpaid.reduce((s, r) => s + (+r.cost || 0), 0);
+    return `<div class="res-card"><div class="account-head"><span class="res-who">${p}</span>
+      <span class="account-total">${total > 0 ? "חייב/ת " + fmtMoney(total) : "אין חוב ✓"}</span></div>
+      <div class="res-meta">${unpaid.length} נסיעות שלא שולמו · ${mine.length} נסיעות בסך הכול</div>
+      ${unpaid.length ? `<div class="res-actions"><button class="chip-btn" data-payall="${p}">סימון הכול כשולם</button></div>` : ""}
+    </div>`;
+  }).join("");
+  $("accountsList").innerHTML = html;
+  document.querySelectorAll("[data-payall]").forEach((btn) => btn.addEventListener("click", async () => {
+    try {
+      for (const r of reservations.filter((x) => x.participant === btn.dataset.payall && !x.paid)) {
+        await updateReservation(r.id, { paid: true });
+      }
+      render();
+    } catch (e) { alert("הפעולה נכשלה.\n" + e.message); }
+  }));
+}
+
+/* ---------- חיפוש יעדים כמו בוויז ---------- */
+const KNOWN_PLACES = [
+  { match: ["אחוזת יונתן"], label: "אחוזת יונתן, דרך יונתן, יד בנימין", name: "אחוזת יונתן", place: "יד בנימין", kind: "מקום", lat: 31.794802, lon: 34.818676 },
+];
+const KIND_LABELS = {
+  city: "עיר", town: "עיירה", village: "יישוב", hamlet: "יישוב", suburb: "שכונה",
+  neighbourhood: "שכונה", quarter: "שכונה", motorway_junction: "צומת", junction: "צומת",
+  residential: "רחוב", primary: "רחוב", secondary: "רחוב", tertiary: "רחוב", unclassified: "רחוב",
+  house: "כתובת", building: "מקום", amenity: "מקום", shop: "מקום", tourism: "מקום",
+  leisure: "מקום", railway: "תחנה", bus_stop: "צומת", stream: "נחל", locality: "מקום",
+  administrative: "אזור", county: "אזור", state: "אזור", island: "מקום", peak: "מקום",
+};
+const searchCache = new Map();
+
+function queryVariants(q) {
+  const out = [q];
+  const inIdx = q.lastIndexOf(" ב");
+  if (inIdx > 1) out.push(q.slice(0, inIdx) + ", " + q.slice(inIdx + 2));
+  if (q.startsWith("צומת נחל ")) out.push("צומת " + q.slice("צומת נחל ".length));
+  if (q.includes(" נחל ")) out.push(q.replace(" נחל ", " "));
+  return [...new Set(out)];
+}
+
+async function nominatimSearch(q) {
+  const url = "https://nominatim.openstreetmap.org/search?" + new URLSearchParams({
+    q, format: "jsonv2", limit: "8", "accept-language": "he", addressdetails: "1", countrycodes: "il,ps",
+  });
+  let res = null;
+  for (let attempt = 0; attempt < 2 && !res; attempt++) {
+    try { res = await fetch(url); } catch { await new Promise((r) => setTimeout(r, 800)); }
+  }
+  if (!res || !res.ok) throw new Error("search failed");
+  const rows = await res.json();
+  return rows.map((r) => {
+    const a = r.address || {};
+    const name = r.name || (r.display_name || "").split(",")[0];
+    const place = a.city || a.town || a.village || a.municipality || a.county || a.state || "";
+    return {
+      label: r.display_name, name, place,
+      kind: KIND_LABELS[r.type] || KIND_LABELS[r.class] || "מקום",
+      type: r.type, lat: +r.lat, lon: +r.lon,
+    };
+  });
+}
+
+async function photonSearch(q) {
+  const url = "https://photon.komoot.io/api/?" + new URLSearchParams({ q, limit: "8", lat: String(HOME.lat), lon: String(HOME.lon) });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("photon failed");
+  const data = await res.json();
+  return (data.features || [])
+    .filter((f) => ["IL", "PS"].includes(f.properties.countrycode))
+    .map((f) => {
+      const p = f.properties;
+      const place = p.city || p.county || p.state || "";
+      return {
+        label: [p.name, p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street, place].filter(Boolean).join(", "),
+        name: p.name || p.street || q, place,
+        kind: KIND_LABELS[p.osm_value] || KIND_LABELS[p.type] || "מקום",
+        type: p.osm_value, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
+      };
+    });
+}
+
+function rankResults(results, q) {
+  const seen = new Set(); const deduped = [];
+  for (const r of results) {
+    const key = r.name + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3);
+    if (seen.has(key)) continue;
+    seen.add(key); deduped.push(r);
+  }
+  const qTokens = q.split(/[\s,]+/).filter((t) => t.length > 1);
+  const score = (r) => {
+    let s = 0;
+    if (r.name === q) s += 50;
+    else if (r.name && q.startsWith(r.name)) s += 20;
+    const nameTokens = (r.name || "").split(/[\s,]+/);
+    s += qTokens.filter((t) => nameTokens.includes(t)).length * 12;
+    if (["יישוב", "עיר", "עיירה", "צומת"].includes(r.kind)) s += 15;
+    if (r.kind === "נחל") s -= 30;
+    return s;
+  };
+  return deduped.sort((a, b) => score(b) - score(a)).slice(0, 8);
+}
+
+async function searchPlaces(q) {
+  if (searchCache.has(q)) return searchCache.get(q);
+  let results = [];
+  for (const kp of KNOWN_PLACES) {
+    if (kp.match.some((m) => q.includes(m))) results.push({ ...kp, type: "place" });
+  }
+  for (const variant of queryVariants(q)) {
+    try { results.push(...await nominatimSearch(variant)); } catch { /* ממשיכים */ }
+  }
+  if (results.length < 6) {
+    try { results.push(...await photonSearch(q)); } catch { /* לא נורא */ }
+  }
+  const ranked = rankResults(results, q);
+  searchCache.set(q, ranked);
+  return ranked;
+}
+
+let searchTimer = null, searchSeq = 0;
+$("destInput").addEventListener("input", (e) => {
+  chosenPlace = null; lastEstimate = null; renderEstimate(); updateCostPreview();
+  const q = e.target.value.trim();
+  const box = $("suggestions"), msg = $("searchMsg");
+  clearTimeout(searchTimer);
+  if (q.length < 2) { box.classList.add("hidden"); msg.textContent = ""; return; }
+  msg.textContent = "מחפש…";
+  const seq = ++searchSeq;
+  searchTimer = setTimeout(async () => {
+    const results = await searchPlaces(q);
+    if (seq !== searchSeq) return;
+    if (!results.length) {
+      box.classList.add("hidden");
+      msg.textContent = "לא נמצא יעד כזה. נסו לכתוב את השם המלא, או להוסיף את שם היישוב/העיר.";
+      return;
+    }
+    msg.textContent = "";
+    box.innerHTML = results.map((r, i) =>
+      `<button type="button" class="suggestion" data-i="${i}"><span class="sug-kind">${esc(r.kind)}</span>${esc(r.name)}${r.place && r.place !== r.name ? ` <span class="sug-place">· ${esc(r.place)}</span>` : ""}</button>`
+    ).join("");
+    box.classList.remove("hidden");
+    box.querySelectorAll(".suggestion").forEach((btn) => btn.addEventListener("click", () => {
+      chosenPlace = results[+btn.dataset.i];
+      $("destInput").value = chosenPlace.label;
+      box.classList.add("hidden");
+      estimateRoute();
+    }));
+  }, 400);
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".search-wrap")) $("suggestions").classList.add("hidden");
+});
+
+/* ---------- חישוב מסלול: רק דרכים שיהודים נוסעים בהן ---------- */
+// שמות יישובים/כפרים פלסטיניים שמסלול לא יעבור בהם
+const CLOSED_NAMES = ["ein kinia","ein qiniya","bil","kharbatha","bait siera","bait owr","kafr","kufr","ramallah","betounia","beitunia","nablus","jenin","tulkarm","qalqilya","jericho","ariha","jifna","birzeit","al-bireh","aboud","nilin","budrus","shuqba","lubban","sinjil","mughayyir","azun","huwara","beita","qabalan","aqraba","tammun","tubas","ya'bad","qabatiya","salfit","biddya","marda","yasuf","sawiya","qaryut","jalud","qasra","duma","majdal","atara","kobar","beitillu","janiya","saffa","beit ur","beit sira","almazra","telfit","qusra","hawwara","ביתוניא","רמאללה","שכם","טולכרם","קלקיליה","יריחו"];
+// מקטעי כביש עוקף מותר שקרויים במפה על שם הכפר שלידם (449, 446 וכו')
+const BYPASS_OK = ["dair qeddis","deir qaddis","yabrod","dair jreer","deir jreer","الطيبة","taybeh","turmos","turmus"];
+const SHILAT = { lat: 31.9124226, lon: 35.0167958 };   // צומת שילת 446/443
+const RIMONIM = { lat: 31.9261072, lon: 35.3180562 };  // צומת רימונים 449/458
+// מחלפי כביש 6 עיקריים (מדרום לצפון) לזיהוי כניסה/יציאה
+const HWY6_INTERCHANGES = [
+  ["שורק",31.788,34.832],["נשרים",31.900,34.880],["דניאל",31.936,34.928],["בן שמן",31.977,34.934],
+  ["קסם",32.099,34.953],["חורשים",32.153,34.962],["אייל",32.223,34.979],["ניצני עוז",32.339,35.000],
+  ["באקה",32.425,35.036],["עירון",32.488,35.087],["עין תות",32.625,35.086],["יקנעם",32.652,35.109],
+  ["תל קשיש",32.696,35.121],["שער העמקים",32.744,35.108],["סומך",32.793,35.148],
+];
+const TOLL_RATE_LOW = 0.50, TOLL_RATE_MID = 0.55, TOLL_RATE_HIGH = 0.68; // ₪ לק״מ על כביש 6, הערכה
+
+function decodePolyline6(str) {
+  const pts = []; let lat = 0, lon = 0, i = 0;
+  while (i < str.length) {
+    for (let which = 0; which < 2; which++) {
+      let shift = 0, result = 0, b;
+      do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const d = result & 1 ? ~(result >> 1) : result >> 1;
+      if (which === 0) lat += d; else lon += d;
+    }
+    pts.push([lat / 1e6, lon / 1e6]);
+  }
+  return pts;
+}
+
+function isClosedSegment(names, pt) {
+  const joined = names.join(" ").toLowerCase();
+  if (joined.includes("עוקף")) return false;
+  const nums = names.map((n) => n.trim()).filter((n) => /^\d{1,4}$/.test(n));
+  if (nums.some((n) => n.length <= 3)) return false; // כביש ראשי ממוספר = דרך מותרת
+  if (BYPASS_OK.some((k) => joined.includes(k))) return false;
+  if (CLOSED_NAMES.some((k) => joined.includes(k))) return true;
+  const [lat, lon] = pt;
+  const inWestBank = lat > 31.35 && lat < 32.55 && lon > 34.95 && lon < 35.58
+    && !(lat > 31.72 && lat < 31.86 && lon > 35.15 && lon < 35.28); // ירושלים מותרת
+  if (inWestBank && /[\u0600-\u06FF]/.test(joined)) return true;
+  return false;
+}
+
+async function valhallaRoute(from, to, waypoints, useHwy6) {
+  const excludes = [];
+  for (let iter = 0; iter < 8; iter++) {
+    const body = {
+      locations: [
+        { lat: from.lat, lon: from.lon },
+        ...waypoints.map((w) => ({ lat: w.lat, lon: w.lon, type: "through" })),
+        { lat: to.lat, lon: to.lon },
+      ],
+      costing: "auto", units: "kilometers", language: "he-IL",
+      costing_options: { auto: {
+        use_tolls: useHwy6 ? 1.0 : 0.0,
+        use_highways: useHwy6 ? 1.0 : 0.4,
+        toll_booth_penalty: useHwy6 ? 0 : 3600,
+      } },
+    };
+    if (excludes.length) body.exclude_polygons = excludes;
+    let data = null;
+    for (let attempt = 0; attempt < 3 && !data; attempt++) {
+      try {
+        const res = await fetch("https://valhalla1.openstreetmap.de/route", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+        data = await res.json();
+      } catch { await new Promise((r) => setTimeout(r, 1200)); }
+    }
+    if (!data || !data.trip) return null;
+    let bad = null; const roads = []; let hwy6Km = 0; let hwy6First = null, hwy6Last = null;
+    for (const leg of data.trip.legs) {
+      const shape = decodePolyline6(leg.shape);
+      for (const m of leg.maneuvers) {
+        const names = m.street_names || [];
+        for (const s of names) if (roads[roads.length - 1] !== s) roads.push(s);
+        const idx = Math.min(shape.length - 1, Math.floor(((m.begin_shape_index || 0) + (m.end_shape_index || 0)) / 2));
+        const pt = shape[idx];
+        if (names.some((n) => n.trim() === "6")) {
+          hwy6Km += m.length || 0;
+          if (!hwy6First) hwy6First = pt;
+          hwy6Last = pt;
+        }
+        if (!bad && isClosedSegment(names, pt)) bad = pt;
+      }
+    }
+    if (!bad) {
+      return {
+        km: data.trip.summary.length,
+        minutes: Math.round(data.trip.summary.time / 60),
+        roads: roads.filter((r) => !/[\u0600-\u06FF]/.test(r)),
+        hwy6Km, hwy6First, hwy6Last,
+      };
+    }
+    const [lat, lon] = bad, h = 0.0016;
+    excludes.push([[lon-h,lat-h],[lon+h,lat-h],[lon+h,lat+h],[lon-h,lat+h],[lon-h,lat-h]]);
+  }
+  return null; // לא נמצא מסלול נקי
+}
+
+async function bestRoute(from, to, useHwy6) {
+  const variants = [[], [SHILAT], [RIMONIM]];
+  const results = await Promise.all(variants.map((w) => valhallaRoute(from, to, w, useHwy6).catch(() => null)));
+  const clean = results.filter(Boolean);
+  if (!clean.length) return null;
+  clean.sort((a, b) => a.km - b.km);
+  return clean[0];
+}
+
+function nearestInterchange(pt) {
+  if (!pt) return null;
+  let best = null, bestD = 1e9;
+  for (const [name, lat, lon] of HWY6_INTERCHANGES) {
+    const d = (lat - pt[0]) ** 2 + (lon - pt[1]) ** 2;
+    if (d < bestD) { bestD = d; best = name; }
+  }
+  return best;
+}
+
+async function estimateRoute() {
+  if (!chosenPlace) return;
+  const panel = $("estimatePanel");
+  panel.classList.remove("hidden");
+  panel.innerHTML = "מחשב מסלול בדרכים מותרות…";
+  lastEstimate = null; updateCostPreview();
+  const roundTrip = $("roundTrip").checked;
+  const out = await bestRoute(HOME, chosenPlace, viaHighway6);
+  const back = roundTrip ? await bestRoute(chosenPlace, HOME, viaHighway6) : null;
+  if (!out || (roundTrip && !back)) {
+    panel.innerHTML = "⚠️ לא נמצא מסלול נקי בדרכים שיהודים נוסעים בהן ליעד הזה. אפשר להזין קילומטרים ידנית.";
+    return;
+  }
+  const km = out.km + (back ? back.km : 0);
+  const hwy6Km = out.hwy6Km + (back ? back.hwy6Km : 0);
+  const toll = viaHighway6 ? hwy6Km * TOLL_RATE_MID : 0;
+  lastEstimate = {
+    km, toll, oneWayKm: out.km, returnKm: back ? back.km : null,
+    minutes: out.minutes, roads: out.roads, hwy6Km,
+    entry: nearestInterchange(out.hwy6First), exit: nearestInterchange(out.hwy6Last),
+    tollLow: hwy6Km * TOLL_RATE_LOW, tollHigh: hwy6Km * TOLL_RATE_HIGH,
+  };
+  if (viaHighway6 && hwy6Km < 1) {
+    lastEstimate.warning = "המסלול המהיר ליעד הזה לא עובר בכביש 6, אז אין אגרה.";
+  }
+  renderEstimate();
+  updateCostPreview();
+}
+
+function renderEstimate() {
+  const panel = $("estimatePanel");
+  if (!lastEstimate) { if (!chosenPlace) panel.classList.add("hidden"); return; }
+  const e = lastEstimate;
+  const mainRoads = e.roads.filter((r) => /^\d{1,3}$/.test(r.trim()) || r.includes("ציר") || r.includes("עוקף"));
+  panel.innerHTML = `
+    <div class="big-km">${e.km.toFixed(1)} ק״מ${e.returnKm != null ? " הלוך־חזור" : ""}</div>
+    <table>
+      <tr><td>מ־</td><td>${esc(HOME.label)}</td></tr>
+      <tr><td>אל</td><td>${esc(chosenPlace.label)}</td></tr>
+      <tr><td>הלוך</td><td>${e.oneWayKm.toFixed(1)} ק״מ · כ־${e.minutes} דקות</td></tr>
+      ${e.returnKm != null ? `<tr><td>חזור</td><td>${e.returnKm.toFixed(1)} ק״מ</td></tr>` : ""}
+      ${mainRoads.length ? `<tr><td>כבישים עיקריים</td><td>${esc(mainRoads.join(" ← "))}</td></tr>` : ""}
+      ${viaHighway6 && e.hwy6Km >= 1 ? `<tr><td>כביש 6</td><td>כניסה במחלף ${esc(e.entry || "")} · יציאה במחלף ${esc(e.exit || "")}</td></tr>
+      <tr><td>אגרה משוערת</td><td>${fmtMoney(e.toll)} (טווח ${fmtMoney(e.tollLow)}–${fmtMoney(e.tollHigh)} לפי אמצעי תשלום)</td></tr>` : ""}
+    </table>
+    <div class="muted small">המסלול מחושב רק בדרכים שיהודים נוסעים בהן, בלי כניסה ליישובים פלסטיניים.</div>
+    ${e.warning ? `<div>⚠️ ${esc(e.warning)}</div>` : ""}`;
+}
+
+/* ---------- טופס שריון ---------- */
+function currentKmAndToll() {
+  if (mode === "manual") {
+    const km = parseFloat($("manualKm").value);
+    return { km: Number.isFinite(km) && km > 0 ? km : null, toll: 0 };
+  }
+  if (!lastEstimate) return { km: null, toll: 0 };
+  return { km: lastEstimate.km, toll: lastEstimate.toll };
+}
+
+function updateCostPreview() {
+  const { km, toll } = currentKmAndToll();
+  const el = $("costPreview");
+  if (km == null) { el.textContent = ""; return; }
+  if (selectedParticipant && UNCHARGED.has(selectedParticipant)) {
+    el.textContent = `${km.toFixed(1)} ק״מ · ${selectedParticipant} לא מחויב/ת`;
+    return;
+  }
+  const cost = km * PRICE_PER_KM + toll;
+  el.textContent = `חיוב: ${fmtMoney(cost)} (${km.toFixed(1)} ק״מ × חצי שקל${toll > 0 ? ` + אגרה משוערת ${fmtMoney(toll)}` : ""})`;
+}
+
+function initForm() {
+  const chips = $("participantChips");
+  chips.innerHTML = PARTICIPANTS.map((p) => `<button type="button" class="chip" data-p="${p}">${p}</button>`).join("");
+  chips.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
+    selectedParticipant = c.dataset.p;
+    chips.querySelectorAll(".chip").forEach((x) => x.classList.toggle("active", x === c));
+    updateCostPreview();
+  }));
+
+  const today = new Date();
+  const maxDate = new Date(today); maxDate.setMonth(maxDate.getMonth() + 1);
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const dateInput = $("dateInput");
+  dateInput.min = iso(today); dateInput.max = iso(maxDate); dateInput.value = iso(today);
+  const pad = (n) => String(n).padStart(2, "0");
+  $("startInput").value = `${pad(today.getHours())}:00`;
+  $("endInput").value = `${pad(Math.min(23, today.getHours() + 2))}:00`;
+
+  $("modeSegment").querySelectorAll(".seg").forEach((s) => s.addEventListener("click", () => {
+    mode = s.dataset.mode;
+    $("modeSegment").querySelectorAll(".seg").forEach((x) => x.classList.toggle("active", x === s));
+    $("destinationBlock").classList.toggle("hidden", mode !== "destination");
+    $("manualBlock").classList.toggle("hidden", mode !== "manual");
+    updateCostPreview();
+  }));
+
+  $("hwySegment").querySelectorAll(".seg").forEach((s) => s.addEventListener("click", () => {
+    viaHighway6 = s.dataset.hwy === "1";
+    $("hwySegment").querySelectorAll(".seg").forEach((x) => x.classList.toggle("active", x === s));
+    if (chosenPlace) estimateRoute();
+  }));
+
+  $("roundTrip").addEventListener("change", () => { if (chosenPlace) estimateRoute(); });
+  $("manualKm").addEventListener("input", updateCostPreview);
+  $("saveBtn").addEventListener("click", saveBooking);
+}
+
+function showBookError(msg) {
+  const el = $("bookError");
+  el.textContent = msg;
+  el.classList.toggle("hidden", !msg);
+}
+
+async function saveBooking() {
+  showBookError("");
+  if (!selectedParticipant) return showBookError("בחרו מי לוקח את סוזי.");
+  const date = $("dateInput").value, startT = $("startInput").value, endT = $("endInput").value;
+  if (!date || !startT || !endT) return showBookError("מלאו תאריך ושעות.");
+  const starts = new Date(`${date}T${startT}`);
+  let ends = new Date(`${date}T${endT}`);
+  if (ends <= starts) ends = new Date(ends.getTime() + 24 * 3600 * 1000); // חזרה אחרי חצות
+  const maxDate = new Date(); maxDate.setMonth(maxDate.getMonth() + 1); maxDate.setHours(23, 59, 59);
+  if (starts > maxDate) return showBookError("אפשר לשריין עד חודש קדימה.");
+  const { km, toll } = currentKmAndToll();
+  if (km == null) return showBookError(mode === "manual" ? "הזינו כמה קילומטרים." : "בחרו יעד מההצעות וחכו לחישוב המסלול.");
+
+  const conflict = reservations.find((r) => starts < new Date(r.ends_at) && ends > new Date(r.starts_at));
+  if (conflict) {
+    return showBookError(`סוזי כבר תפוסה על ידי ${conflict.participant} ב${fmtDate(new Date(conflict.starts_at))} בשעות ${fmtTime(new Date(conflict.starts_at))}–${fmtTime(new Date(conflict.ends_at))}. דברו עם אבא כדי לתאם. השריון לא נשמר.`);
+  }
+
+  const cost = UNCHARGED.has(selectedParticipant) ? 0 : km * PRICE_PER_KM + toll;
+  const rec = {
+    participant: selectedParticipant,
+    starts_at: starts.toISOString(),
+    ends_at: ends.toISOString(),
+    destination: mode === "destination" && chosenPlace ? chosenPlace.label : null,
+    km: Math.round(km * 10) / 10,
+    toll: Math.round(toll * 100) / 100,
+    cost: Math.round(cost * 100) / 100,
+    via_highway6: mode === "destination" && viaHighway6,
+    round_trip: mode === "destination" ? $("roundTrip").checked : false,
+    note: $("noteInput").value.trim() || null,
+    paid: false,
+  };
+  const btn = $("saveBtn");
+  btn.disabled = true; btn.textContent = "שומר…";
+  try {
+    const saved = await insertReservation(rec);
+    if (!reservations.some((r) => r.id === saved.id)) reservations.push(saved);
+    reservations.sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+    render();
+    showScreen("home");
+    alert(`השריון נשמר ✅\n${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
+  } catch (e) {
+    if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
+      showBookError("סוזי כבר תפוסה בשעות האלה על ידי מישהו אחר. דברו עם אבא כדי לתאם. השריון לא נשמר.");
+      try { await loadReservations(); render(); } catch { /* ignore */ }
+    } else if (e.status === 404 || /relation|does not exist|PGRST/i.test(e.body || "")) {
+      showBookError("מסד הנתונים עדיין לא מוכן: צריך להריץ את supabase-schema.sql ב-Supabase (ראו README).");
+    } else {
+      showBookError("השמירה נכשלה. בדקו חיבור ונסו שוב.\n" + e.message);
+    }
+  } finally {
+    btn.disabled = false; btn.textContent = "שמירת שריון";
+  }
+}
+
+/* ---------- אתחול ---------- */
+async function init() {
+  initForm();
+  const banner = $("dbBanner");
+  if (!hasDb) {
+    banner.classList.remove("hidden");
+    banner.textContent = "⚠️ מסד הנתונים לא מחובר: האפליקציה במצב מקומי לבדיקה בלבד, והשריונים נשמרים רק בטלפון הזה. כדי שכל המשפחה תראה אותם שריונים, מלאו SUPABASE_URL ו-SUPABASE_ANON_KEY בקובץ config.js (ראו README).";
+  }
+  try {
+    await loadReservations();
+  } catch (e) {
+    banner.classList.remove("hidden");
+    banner.textContent = "⚠️ לא הצלחנו לטעון שריונים מהמסד. ייתכן שעדיין צריך להריץ את supabase-schema.sql ב-Supabase כדי ליצור את הטבלה. (" + e.message + ")";
+    reservations = [];
+  }
+  render();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => { /* לא קריטי */ });
+  }
+}
+init();

@@ -1,0 +1,20 @@
+{
+  "name": "שריון סוזי",
+  "short_name": "שריון סוזי",
+  "description": "שריון הרכב המשפחתי סוזי וחישוב קילומטרים",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#f2f6fa",
+  "theme_color": "#0b5fa5",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0b5fa5"/>
+  <g fill="#ffffff">
+    <path d="M96 300l28-84c6-18 22-30 42-30h180c20 0 36 12 42 30l28 84c14 4 24 16 24 32v44c0 14-10 24-24 24h-20c-14 0-24-10-24-24v-16H140v16c0 14-10 24-24 24H96c-14 0-24-10-24-24v-44c0-16 10-28 24-32z"/>
+    <path d="M150 272l20-58h172l20 58z" fill="#0b5fa5"/>
+    <circle cx="150" cy="330" r="18" fill="#0b5fa5"/>
+    <circle cx="362" cy="330" r="18" fill="#0b5fa5"/>
+  </g>
+  <text x="256" y="468" font-family="Arial, sans-serif" font-size="56" font-weight="bold" fill="#ffffff" text-anchor="middle">סוזי</text>
+</svg>

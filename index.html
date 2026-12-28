@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b5fa5">
+<title>שריון סוזי</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="appbar-title">🚗 שריון סוזי</div>
+  <div class="appbar-sub">הרכב המשפחתי · הרימון 6, נריה</div>
+</header>
+
+<div id="dbBanner" class="banner hidden"></div>
+
+<main id="screens">
+  <!-- בית -->
+  <section id="screen-home" class="screen active">
+    <div class="card status-card">
+      <div id="carStatus" class="car-status">טוען…</div>
+      <div id="nextReservation" class="muted"></div>
+    </div>
+    <button id="quickBook" class="btn primary big">+ שריון חדש</button>
+    <h2>השריונים הקרובים</h2>
+    <div id="upcomingList" class="list"></div>
+  </section>
+
+  <!-- שריון חדש -->
+  <section id="screen-book" class="screen">
+    <h2>שריון חדש</h2>
+    <div class="card">
+      <label class="field-label">מי לוקח את סוזי?</label>
+      <div id="participantChips" class="chips"></div>
+
+      <div class="row">
+        <div class="col">
+          <label class="field-label" for="dateInput">תאריך</label>
+          <input type="date" id="dateInput">
+        </div>
+      </div>
+      <div class="row">
+        <div class="col">
+          <label class="field-label" for="startInput">משעה</label>
+          <input type="time" id="startInput">
+        </div>
+        <div class="col">
+          <label class="field-label" for="endInput">עד שעה</label>
+          <input type="time" id="endInput">
+        </div>
+      </div>
+
+      <label class="field-label">איך מחשבים קילומטרים?</label>
+      <div class="segmented" id="modeSegment">
+        <button type="button" data-mode="destination" class="seg active">לפי יעד</button>
+        <button type="button" data-mode="manual" class="seg">קילומטרים ידניים</button>
+      </div>
+
+      <div id="destinationBlock">
+        <label class="field-label" for="destInput">יעד</label>
+        <div class="search-wrap">
+          <input type="text" id="destInput" placeholder="יישוב, צומת, שכונה, רחוב, עיר או מקום…" autocomplete="off">
+          <div id="suggestions" class="suggestions hidden"></div>
+        </div>
+        <div id="searchMsg" class="muted small"></div>
+
+        <label class="field-label">כביש 6</label>
+        <div class="segmented" id="hwySegment">
+          <button type="button" data-hwy="0" class="seg active">לא דרך כביש 6</button>
+          <button type="button" data-hwy="1" class="seg">דרך כביש 6</button>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="roundTrip" checked>
+          <span>הלוך וחזור (חזרה הביתה לנריה)</span>
+        </label>
+
+        <div id="estimatePanel" class="estimate hidden"></div>
+      </div>
+
+      <div id="manualBlock" class="hidden">
+        <label class="field-label" for="manualKm">כמה קילומטרים בסך הכול?</label>
+        <input type="number" id="manualKm" min="0" step="0.1" inputmode="decimal" placeholder="למשל 80">
+      </div>
+
+      <label class="field-label" for="noteInput">הערה</label>
+      <textarea id="noteInput" rows="2" placeholder="כתבו את המסלול שאתם נוסעים בו, למשל: נריה ← ירושלים ← נריה"></textarea>
+
+      <div id="costPreview" class="cost-preview"></div>
+      <div id="bookError" class="error hidden"></div>
+      <button id="saveBtn" class="btn primary big">שמירת שריון</button>
+    </div>
+  </section>
+
+  <!-- שריונים -->
+  <section id="screen-list" class="screen">
+    <h2>כל השריונים</h2>
+    <div id="allList" class="list"></div>
+  </section>
+
+  <!-- חשבונות -->
+  <section id="screen-accounts" class="screen">
+    <h2>חשבונות</h2>
+    <p class="muted">חצי שקל לקילומטר לילדים, בתוספת אגרת כביש 6 אם נבחר. אבא ואמא לא מחויבים.</p>
+    <div id="accountsList" class="list"></div>
+  </section>
+</main>
+
+<nav class="bottom-nav">
+  <button data-screen="home" class="nav-btn active"><span class="nav-icon">🏠</span>בית</button>
+  <button data-screen="book" class="nav-btn"><span class="nav-icon">➕</span>שריון</button>
+  <button data-screen="list" class="nav-btn"><span class="nav-icon">📅</span>שריונים</button>
+  <button data-screen="accounts" class="nav-btn"><span class="nav-icon">₪</span>חשבונות</button>
+</nav>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
