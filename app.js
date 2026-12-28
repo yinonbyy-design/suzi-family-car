@@ -164,7 +164,7 @@ async function swapCarsFlow(pair, deps) {
 /* SWAP-LOGIC-END */
 
 /* FEATURES-LOGIC-START */
-/* ---------- החזרת רכב, מקומות שמורים, שריון קבוע, סטטיסטיקה (טהור) ---------- */
+/* ---------- החזרת רכב, מקומות שמורים (טהור) ---------- */
 const FUEL_LEVELS = {
   full: "מלא", three_quarters: "שלושה רבעים", half: "חצי",
   quarter: "רבע", almost_empty: "כמעט ריק",
@@ -218,67 +218,6 @@ function savedPlaceChoice(place) {
     place: "", kind: "מקום שמור",
     lat: +place.lat, lon: +place.lon,
   };
-}
-// תכנון סדרה שבועית: weeks = מספר השבועות בסך הכול (כולל הראשון), 2–8.
-// שבועות מתנגשים או מעבר לחודש קדימה מדולגים עם סיבה.
-function planWeeklySeries(baseRec, list, weeks, maxDate) {
-  const total = Math.max(2, Math.min(8, Math.floor(+weeks) || 2));
-  const create = [], skipped = [];
-  const taken = [...list];
-  for (let i = 0; i < total; i++) {
-    const starts = new Date(new Date(baseRec.starts_at).getTime() + i * 7 * 24 * 3600 * 1000);
-    const ends = new Date(new Date(baseRec.ends_at).getTime() + i * 7 * 24 * 3600 * 1000);
-    if (maxDate && starts > maxDate) {
-      skipped.push({ starts_at: starts.toISOString(), ends_at: ends.toISOString(), reason: "מעבר לחודש קדימה" });
-      continue;
-    }
-    const conflict = findConflictIn(taken, starts, ends, null, baseRec.car);
-    if (conflict) {
-      skipped.push({
-        starts_at: starts.toISOString(), ends_at: ends.toISOString(),
-        reason: `${carName(baseRec.car)} תפוס/ה על ידי ${conflict.participant}`,
-        conflictParticipant: conflict.participant,
-      });
-      continue;
-    }
-    const rec = { ...baseRec, starts_at: starts.toISOString(), ends_at: ends.toISOString() };
-    create.push(rec);
-    taken.push(rec);
-  }
-  return { create, skipped };
-}
-function monthKeyOf(date) {
-  const d = date instanceof Date ? date : new Date(date);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-// סטטיסטיקה חודשית: נסיעות וק"מ לפי חודש תחילת השריון;
-// חיובים לפי חודש שריון המקור, כולל חלוקת דלק בחפיפת צ׳רי+סוזי.
-function monthlyStats(list, monthKey) {
-  const inMonth = list.filter((r) => monthKeyOf(r.starts_at) === monthKey);
-  const byId = new Map(list.map((r) => [String(r.id), r]));
-  const participants = PARTICIPANTS.map((p) => {
-    const mine = inMonth.filter((r) => r.participant === p);
-    const charges = allCharges(list).filter((e) => {
-      const src = byId.get(String(e.sourceId));
-      return e.participant === p && src && monthKeyOf(src.starts_at) === monthKey;
-    });
-    const charge = round2(charges.reduce((s, e) => s + e.amount, 0));
-    const paid = round2(charges.filter((e) => e.paid).reduce((s, e) => s + e.amount, 0));
-    return {
-      participant: p,
-      trips: mine.length,
-      km: round2(mine.reduce((s, r) => s + (+r.km || 0), 0)),
-      charge, paid, balance: round2(charge - paid),
-    };
-  });
-  const cars = ["chery", "suzi"].map((car) => {
-    const mine = inMonth.filter((r) => carOf(r) === car);
-    return {
-      car, trips: mine.length,
-      km: round2(mine.reduce((s, r) => s + (+r.km || 0), 0)),
-    };
-  });
-  return { monthKey, participants, cars, totalTrips: inMonth.length };
 }
 /* FEATURES-LOGIC-END */
 
@@ -931,46 +870,6 @@ function initSavedPlaces() {
   renderSavedPlaces();
 }
 
-/* ---------- סטטיסטיקה חודשית ---------- */
-function statsMonthOptions(now) {
-  const base = now instanceof Date ? now : new Date();
-  return [0, -1].map((offset) => {
-    const d = new Date(base.getFullYear(), base.getMonth() + offset, 1);
-    return {
-      key: monthKeyOf(d),
-      label: new Intl.DateTimeFormat("he-IL", { month: "long", year: "numeric" }).format(d)
-        + (offset === 0 ? " (החודש)" : " (חודש קודם)"),
-    };
-  });
-}
-function renderStats() {
-  const select = $("statsMonth");
-  const body = $("statsBody");
-  if (!select || !body) return;
-  if (!select.options.length) {
-    select.innerHTML = statsMonthOptions(new Date())
-      .map((o) => `<option value="${o.key}">${esc(o.label)}</option>`).join("");
-  }
-  const stats = monthlyStats(reservations, select.value || monthKeyOf(new Date()));
-  const maxKm = Math.max(1, ...stats.participants.map((s) => s.km));
-  const rows = stats.participants.map((s) => `
-    <div class="stats-row">
-      <div class="account-head"><span class="res-who">${esc(s.participant)}</span>
-      <span class="account-total">${s.balance > 0 ? "יתרה " + fmtMoney(s.balance) : "אין יתרה ✓"}</span></div>
-      <div class="res-meta">${s.trips} נסיעות · ${s.km.toFixed(1)} ק״מ · חיוב ${fmtMoney(s.charge)} · שולם ${fmtMoney(s.paid)}</div>
-      <div class="stats-bar"><div class="stats-bar-fill" style="width:${Math.round((s.km / maxKm) * 100)}%"></div></div>
-    </div>`).join("");
-  const carRows = stats.cars.map((c) =>
-    `<div class="res-meta">${CARS[c.car].icon} ${carName(c.car)}: ${c.trips} נסיעות · ${c.km.toFixed(1)} ק״מ</div>`).join("");
-  body.innerHTML = stats.totalTrips
-    ? rows + `<div class="stats-cars"><div class="field-label">שימוש לפי רכב</div>${carRows}</div>`
-    : `<div class="empty">אין נסיעות בחודש הזה.</div>` + carRows;
-}
-function initStats() {
-  $("statsMonth").addEventListener("change", renderStats);
-  renderStats();
-}
-
 function showScreen(name) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("active", s.id === "screen-" + name));
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.screen === name));
@@ -1081,7 +980,6 @@ function render() {
 }
 
 function renderAccounts() {
-  renderStats();
   const html = PARTICIPANTS.map((p) => {
     const mine = reservations.filter((r) => r.participant === p);
     if (UNCHARGED.has(p)) {
@@ -1498,9 +1396,6 @@ function initForm() {
   }));
 
   $("roundTrip").addEventListener("change", () => { if (chosenPlace) estimateRoute(); });
-  $("repeatWeekly").addEventListener("change", (e) => {
-    $("repeatWeeksBlock").classList.toggle("hidden", !e.target.checked);
-  });
   $("manualKm").addEventListener("input", updateCostPreview);
   $("saveBtn").addEventListener("click", saveBooking);
   $("cancelEditBtn").addEventListener("click", () => { resetBookingForm(); });
@@ -1584,9 +1479,6 @@ function startEdit(r) {
   }
   setModeUI();
   $("noteInput").value = r.note || "";
-  $("repeatBlock").classList.add("hidden");
-  $("repeatWeekly").checked = false;
-  $("repeatWeeksBlock").classList.add("hidden");
   $("bookTitle").textContent = "עריכת שריון";
   $("saveBtn").textContent = "שמירת עריכה";
   $("cancelEditBtn").classList.remove("hidden");
@@ -1620,10 +1512,6 @@ function resetBookingForm() {
   $("estimatePanel").classList.add("hidden");
   setModeUI();
   setHwyUI();
-  $("repeatBlock").classList.remove("hidden");
-  $("repeatWeekly").checked = false;
-  $("repeatWeeks").value = "4";
-  $("repeatWeeksBlock").classList.add("hidden");
   $("bookTitle").textContent = "שריון חדש";
   $("saveBtn").textContent = "שמירת שריון";
   $("cancelEditBtn").classList.add("hidden");
@@ -1645,9 +1533,8 @@ async function saveBooking() {
   if (km == null) return showBookError(mode === "manual" ? "הזינו כמה קילומטרים." : "בחרו יעד מההצעות וחכו לחישוב המסלול.");
 
   const isEdit = editingId != null;
-  const isSeries = !isEdit && $("repeatWeekly").checked;
   const conflict = findConflict(starts, ends, editingId);
-  if (conflict && !isSeries) {
+  if (conflict) {
     return showBookError(conflictMessage(conflict, isEdit));
   }
 
@@ -1687,31 +1574,8 @@ async function saveBooking() {
   const btn = $("saveBtn");
   btn.disabled = true; btn.textContent = "שומר…";
   try {
-    let seriesReport = null;
     if (isEdit) {
       await updateReservation(editingId, rec);
-    } else if (isSeries) {
-      const plan = planWeeklySeries(rec, reservations, $("repeatWeeks").value, maxDate);
-      const created = [];
-      const skipped = [...plan.skipped];
-      for (const item of plan.create) {
-        try {
-          const saved = await insertReservation(item);
-          if (!reservations.some((r) => String(r.id) === String(saved.id))) reservations.push(saved);
-          created.push(saved);
-        } catch (e) {
-          if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
-            skipped.push({ starts_at: item.starts_at, reason: `${carName(item.car)} כבר תפוס/ה בשעות האלה` });
-          } else {
-            throw e;
-          }
-        }
-      }
-      if (!created.length) {
-        showBookError("אף שריון בסדרה לא נוצר: כל השבועות מתנגשים או מעבר לחודש קדימה. דברו עם אבא כדי לתאם.");
-        return;
-      }
-      seriesReport = { created, skipped };
     } else {
       const saved = await insertReservation(rec);
       if (!reservations.some((r) => r.id === saved.id)) reservations.push(saved);
@@ -1720,17 +1584,8 @@ async function saveBooking() {
     resetBookingForm();
     render();
     showScreen("home");
-    if (seriesReport) {
-      const createdText = seriesReport.created
-        .map((r) => fmtDate(new Date(r.starts_at))).join("\n");
-      const skippedText = seriesReport.skipped.length
-        ? "\n\nדולגו:\n" + seriesReport.skipped
-          .map((s) => `${fmtDate(new Date(s.starts_at))} — ${s.reason}`).join("\n")
-        : "";
-      alert(`השריון הקבוע נשמר ✅\n${carName(rec.car)} · ${rec.participant} · ${fmtTime(starts)}–${fmtTime(ends)}\nנוצרו ${seriesReport.created.length} שריונים:\n${createdText}${skippedText}`);
-    } else {
-      alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅\n${carName(rec.car)} · ${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
-    }
+    alert(`${isEdit ? "העריכה נשמרה" : "השריון נשמר"} ✅
+${carName(rec.car)} · ${rec.participant} · ${fmtDate(starts)} ${fmtTime(starts)}–${fmtTime(ends)}`);
   } catch (e) {
     if (e.status === 409 || /exclusion|overlap|conflict/i.test(e.body || "")) {
       let msg = isEdit
@@ -1762,7 +1617,6 @@ async function init() {
   initForm();
   initReturnModal();
   initSavedPlaces();
-  initStats();
   const banner = $("dbBanner");
   if (!hasDb) {
     banner.classList.remove("hidden");
