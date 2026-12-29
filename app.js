@@ -1045,7 +1045,7 @@ async function nominatimSearch(q) {
   const rows = await res.json();
   return rows.map((r) => {
     const a = r.address || {};
-    const name = r.name || (r.display_name || "").split(",")[0];
+    const name = (a.road && a.house_number) ? `${a.road} ${a.house_number}` : (r.name || a.road || (r.display_name || "").split(",")[0]);
     const place = a.city || a.town || a.village || a.municipality || a.county || a.state || "";
     return {
       label: r.display_name, name, place,
@@ -1067,7 +1067,7 @@ async function photonSearch(q) {
       const place = p.city || p.county || p.state || "";
       return {
         label: [p.name, p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street, place].filter(Boolean).join(", "),
-        name: p.name || p.street || q, place,
+        name: (p.street && p.housenumber) ? `${p.street} ${p.housenumber}` : (p.name || p.street || q), place,
         kind: KIND_LABELS[p.osm_value] || KIND_LABELS[p.type] || "מקום",
         type: p.osm_value, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
       };
@@ -1077,9 +1077,10 @@ async function photonSearch(q) {
 function rankResults(results, q) {
   const seen = new Set(); const deduped = [];
   for (const r of results) {
-    const key = r.name + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3);
-    if (seen.has(key)) continue;
-    seen.add(key); deduped.push(r);
+    const keys = [r.name + "|" + r.lat.toFixed(3) + "|" + r.lon.toFixed(3),
+                  (r.name || "").trim() + "|" + (r.place || "").trim() + "|" + r.kind];
+    if (keys.some((k) => seen.has(k))) continue;
+    keys.forEach((k) => seen.add(k)); deduped.push(r);
   }
   const qTokens = q.split(/[\s,]+/).filter((t) => t.length > 1);
   const score = (r) => {
@@ -1286,7 +1287,8 @@ async function estimateRoute() {
     panel.innerHTML = "⚠️ לא נמצא מסלול נקי בדרכים שיהודים נוסעים בהן ליעד הזה. אפשר להזין קילומטרים ידנית.";
     return;
   }
-  const km = out.km + (back ? back.km : 0);
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const km = r1(out.km) + (back ? r1(back.km) : 0);
   const hwy6Km = out.hwy6Km + (back ? back.hwy6Km : 0);
   const toll = viaHighway6 ? hwy6Km * TOLL_RATE_MID : 0;
   lastEstimate = {
@@ -1374,7 +1376,7 @@ function initForm() {
 
   const today = new Date();
   const maxDate = new Date(today); maxDate.setMonth(maxDate.getMonth() + 1);
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const iso = (d) => localDateValue(d);
   const dateInput = $("dateInput");
   dateInput.min = iso(today); dateInput.max = iso(maxDate); dateInput.value = iso(today);
   const pad = (n) => String(n).padStart(2, "0");

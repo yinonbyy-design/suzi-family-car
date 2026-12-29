@@ -26,9 +26,9 @@ h2{font-size:1.3rem;margin:22px 4px 12px}
 .hidden{display:none!important}
 .list{display:flex;flex-direction:column;gap:12px}
 .res-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px 18px}
-.res-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.res-head{display:flex;justify-content:space-between;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
 .res-who{font-weight:800;font-size:1.12rem}
-.res-when{color:var(--muted);font-size:.95rem;text-align:left}
+.res-when{color:var(--muted);font-size:.95rem;text-align:left;white-space:nowrap}
 .res-dest{margin-top:4px}
 .res-meta{color:var(--muted);font-size:.94rem;margin-top:2px}
 .res-actions{display:flex;gap:10px;margin-top:12px}
