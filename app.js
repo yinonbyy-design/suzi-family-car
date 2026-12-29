@@ -808,6 +808,7 @@ function chooseSavedPlace(id) {
   setModeUI();
   chosenPlace = savedPlaceChoice(place);
   $("destInput").value = chosenPlace.label;
+  $("destClear").classList.remove("hidden");
   $("suggestions").classList.add("hidden");
   $("searchMsg").textContent = "";
   estimateRoute();
@@ -1139,6 +1140,7 @@ $("destInput").addEventListener("input", (e) => {
     box.querySelectorAll(".suggestion").forEach((btn) => btn.addEventListener("click", () => {
       chosenPlace = results[+btn.dataset.i];
       $("destInput").value = chosenPlace.label;
+      $("destClear").classList.remove("hidden");
       box.classList.add("hidden");
       estimateRoute();
     }));
@@ -1146,6 +1148,32 @@ $("destInput").addEventListener("input", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".search-wrap")) $("suggestions").classList.add("hidden");
+});
+
+/* כפתור ✕ למחיקת יעד בלחיצה אחת */
+function setupClearBtn(inputId, btnId, onClear) {
+  const input = $(inputId), btn = $(btnId);
+  if (!input || !btn) return;
+  const toggle = () => btn.classList.toggle("hidden", !input.value);
+  input.addEventListener("input", toggle);
+  btn.addEventListener("click", () => {
+    input.value = "";
+    toggle();
+    onClear();
+    input.focus();
+  });
+  toggle();
+}
+setupClearBtn("destInput", "destClear", () => {
+  chosenPlace = null; lastEstimate = null;
+  $("suggestions").classList.add("hidden");
+  $("searchMsg").textContent = "";
+  renderEstimate(); updateCostPreview();
+});
+setupClearBtn("savedPlaceSearch", "savedPlaceClear", () => {
+  settingsChosenPlace = null;
+  $("savedPlaceSuggestions").classList.add("hidden");
+  $("savedPlaceChosen").textContent = "";
 });
 
 /* ---------- חישוב מסלול: רק דרכים שיהודים נוסעים בהן ---------- */
@@ -1207,7 +1235,6 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
       ],
       costing: "auto", units: "kilometers", language: "he-IL", alternates: 2,
       costing_options: { auto: {
-        shortest: true, // מחייבים לפי קילומטרים, אז מחשבים את המסלול הקצר המותר, כמו החלופה הקצרה בוויז
         use_tolls: useHwy6 ? 1.0 : 0.0,
         use_highways: useHwy6 ? 1.0 : 0.85,
         toll_booth_penalty: useHwy6 ? 0 : 3600,
