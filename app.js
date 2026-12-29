@@ -1231,10 +1231,14 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
           const idx = Math.min(shape.length - 1, Math.floor(((m.begin_shape_index || 0) + (m.end_shape_index || 0)) / 2));
           const pt = shape[idx];
           if (names.some((n) => n.trim() === "6")) {
-            hwy6Km += m.length || 0;
-            if (!hwy6First) hwy6First = pt;
-            hwy6Last = pt;
-            if (!useHwy6 && !tripBad) tripBad = pt; // לא בחרו כביש 6 = לא נוסעים בו
+            // כביש 6 דרומית למחלף שורק הוא חינם, אז הוא מותר גם בלי לבחור כביש 6 ולא נספר לאגרה
+            const tolled6 = pt[0] > 31.79;
+            if (tolled6) {
+              hwy6Km += m.length || 0;
+              if (!hwy6First) hwy6First = pt;
+              hwy6Last = pt;
+              if (!useHwy6 && !tripBad) tripBad = pt; // לא בחרו כביש 6 = לא נוסעים בחלק שבתשלום
+            }
           }
           if (!tripBad && isClosedSegment(names, pt)) tripBad = pt;
         }
