@@ -1208,6 +1208,9 @@ function decodePolyline6(str) {
 
 function isClosedSegment(names, pt, from, to) {
   const joined = names.join(" ").toLowerCase();
+  // עוקף ביתוניא וכביש 437 הם לא דרכים שהמשפחה נוסעת בהן, גם אם במפה הם נקראים עוקף
+  if (/ביתוניא|beitunia|betounia|beituniya/.test(joined)) return true;
+  if (names.some((n) => n.trim() === "437")) return true;
   if (joined.includes("עוקף")) return false;
   const nums = names.map((n) => n.trim()).filter((n) => /^\d{1,4}$/.test(n));
   if (nums.some((n) => n.length <= 3)) return false; // כביש ראשי ממוספר = דרך מותרת
