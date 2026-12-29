@@ -1207,6 +1207,7 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
       ],
       costing: "auto", units: "kilometers", language: "he-IL", alternates: 2,
       costing_options: { auto: {
+        shortest: true, // מחייבים לפי קילומטרים, אז מחשבים את המסלול הקצר המותר, כמו החלופה הקצרה בוויז
         use_tolls: useHwy6 ? 1.0 : 0.0,
         use_highways: useHwy6 ? 1.0 : 0.85,
         toll_booth_penalty: useHwy6 ? 0 : 3600,
