@@ -892,7 +892,7 @@ function resCard(r, withActions) {
   const decision = love ? swapDecisionText(r, reservations) : "";
   return `<div class="res-card">
     <div class="res-head"><span class="res-who"><span class="car-badge ${carOf(r)}">${CARS[carOf(r)].icon} ${carName(carOf(r))}</span>${esc(r.participant)}</span><span class="res-when">${esc(when)}</span></div>
-    ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)}</div>` : ""}
+    ${r.destination ? `<div class="res-dest">📍 ${esc(r.destination)} <a class="waze-link" target="_blank" rel="noopener" href="https://waze.com/ul?q=${encodeURIComponent(r.destination)}&navigate=yes">🧭 וויז</a></div>` : ""}
     ${meta.length ? `<div class="res-meta">${esc(meta.join(" · "))}</div>` : ""}
     ${r.note ? `<div class="res-meta">📝 ${esc(r.note)}</div>` : ""}
     ${r.returned_at ? `<div class="return-info">🔑 ${esc(returnInfoText(r))}</div>` : ""}
@@ -1030,6 +1030,7 @@ function queryVariants(q) {
   if (inIdx > 1) out.push(q.slice(0, inIdx) + ", " + q.slice(inIdx + 2));
   if (q.startsWith("צומת נחל ")) out.push("צומת " + q.slice("צומת נחל ".length));
   if (q.includes(" נחל ")) out.push(q.replace(" נחל ", " "));
+  if (/^ה[\u0590-\u05FF]/.test(q)) out.push(q.slice(1));
   return [...new Set(out)];
 }
 
@@ -1200,10 +1201,10 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
         ...waypoints.map((w) => ({ lat: w.lat, lon: w.lon, type: "through" })),
         { lat: to.lat, lon: to.lon },
       ],
-      costing: "auto", units: "kilometers", language: "he-IL",
+      costing: "auto", units: "kilometers", language: "he-IL", alternates: 2,
       costing_options: { auto: {
         use_tolls: useHwy6 ? 1.0 : 0.0,
-        use_highways: useHwy6 ? 1.0 : 0.4,
+        use_highways: useHwy6 ? 1.0 : 0.85,
         toll_booth_penalty: useHwy6 ? 0 : 3600,
       } },
     };
@@ -1218,31 +1219,40 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
       } catch { await new Promise((r) => setTimeout(r, 1200)); }
     }
     if (!data || !data.trip) return null;
-    let bad = null; const roads = []; let hwy6Km = 0; let hwy6First = null, hwy6Last = null;
-    for (const leg of data.trip.legs) {
-      const shape = decodePolyline6(leg.shape);
-      for (const m of leg.maneuvers) {
-        const names = m.street_names || [];
-        for (const s of names) if (roads[roads.length - 1] !== s) roads.push(s);
-        const idx = Math.min(shape.length - 1, Math.floor(((m.begin_shape_index || 0) + (m.end_shape_index || 0)) / 2));
-        const pt = shape[idx];
-        if (names.some((n) => n.trim() === "6")) {
-          hwy6Km += m.length || 0;
-          if (!hwy6First) hwy6First = pt;
-          hwy6Last = pt;
+    const trips = [data.trip, ...((data.alternates || []).map((a) => a.trip).filter(Boolean))];
+    let bad = null; const cleanTrips = [];
+    for (const trip of trips) {
+      let tripBad = null; const roads = []; let hwy6Km = 0; let hwy6First = null, hwy6Last = null;
+      for (const leg of trip.legs) {
+        const shape = decodePolyline6(leg.shape);
+        for (const m of leg.maneuvers) {
+          const names = m.street_names || [];
+          for (const s of names) if (roads[roads.length - 1] !== s) roads.push(s);
+          const idx = Math.min(shape.length - 1, Math.floor(((m.begin_shape_index || 0) + (m.end_shape_index || 0)) / 2));
+          const pt = shape[idx];
+          if (names.some((n) => n.trim() === "6")) {
+            hwy6Km += m.length || 0;
+            if (!hwy6First) hwy6First = pt;
+            hwy6Last = pt;
+            if (!useHwy6 && !tripBad) tripBad = pt; // לא בחרו כביש 6 = לא נוסעים בו
+          }
+          if (!tripBad && isClosedSegment(names, pt)) tripBad = pt;
         }
-        if (!bad && isClosedSegment(names, pt)) bad = pt;
       }
+      if (!tripBad) {
+        cleanTrips.push({
+          km: trip.summary.length,
+          minutes: Math.round(trip.summary.time / 60),
+          roads: roads.filter((r) => !/[\u0600-\u06FF]/.test(r)),
+          hwy6Km, hwy6First, hwy6Last,
+        });
+      } else if (!bad) bad = tripBad;
     }
-    if (!bad) {
-      return {
-        km: data.trip.summary.length,
-        minutes: Math.round(data.trip.summary.time / 60),
-        roads: roads.filter((r) => !/[\u0600-\u06FF]/.test(r)),
-        hwy6Km, hwy6First, hwy6Last,
-      };
+    if (cleanTrips.length) {
+      cleanTrips.sort((a, b) => a.km - b.km);
+      return cleanTrips[0];
     }
-    const [lat, lon] = bad, h = 0.0016;
+    const [lat, lon] = bad, h = 0.0011;
     excludes.push([[lon-h,lat-h],[lon+h,lat-h],[lon+h,lat+h],[lon-h,lat+h],[lon-h,lat-h]]);
   }
   return null; // לא נמצא מסלול נקי
@@ -1308,7 +1318,7 @@ function renderEstimate() {
   const panel = $("estimatePanel");
   if (!lastEstimate) { if (!chosenPlace) panel.classList.add("hidden"); return; }
   const e = lastEstimate;
-  const mainRoads = e.roads.filter((r) => /^\d{1,3}$/.test(r.trim()) || r.includes("ציר") || r.includes("עוקף"));
+  const mainRoads = [...new Set(e.roads.filter((r) => /^\d{1,3}$/.test(r.trim()) || r.includes("ציר") || r.includes("עוקף")))];
   panel.innerHTML = `
     <div class="big-km">${e.km.toFixed(1)} ק״מ${e.returnKm != null ? " הלוך־חזור" : ""}</div>
     <table>
@@ -1320,7 +1330,8 @@ function renderEstimate() {
       ${viaHighway6 && e.hwy6Km >= 1 ? `<tr><td>כביש 6</td><td>כניסה במחלף ${esc(e.entry || "")} · יציאה במחלף ${esc(e.exit || "")}</td></tr>
       <tr><td>אגרה משוערת</td><td>${fmtMoney(e.toll)} (טווח ${fmtMoney(e.tollLow)}–${fmtMoney(e.tollHigh)} לפי אמצעי תשלום)</td></tr>` : ""}
     </table>
-    <div class="muted small">המסלול מחושב רק בדרכים שיהודים נוסעים בהן, בלי כניסה ליישובים פלסטיניים.</div>
+    <a class="btn waze-btn" target="_blank" rel="noopener" href="https://waze.com/ul?from=ll.${HOME.lat},${HOME.lon}&to=ll.${chosenPlace.lat},${chosenPlace.lon}&navigate=yes">🧭 פתח בוויז לבדיקה</a>
+    <div class="muted small">המסלול מחושב רק בדרכים שיהודים נוסעים בהן, בלי כניסה ליישובים פלסטיניים. וויז עלול להציע קיצור דרך כפרים ערביים — שם המרחק שלו יהיה קצר יותר בכוונה.</div>
     ${e.warning ? `<div>⚠️ ${esc(e.warning)}</div>` : ""}`;
 }
 
