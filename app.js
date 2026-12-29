@@ -1178,13 +1178,17 @@ function decodePolyline6(str) {
   return pts;
 }
 
-function isClosedSegment(names, pt) {
+function isClosedSegment(names, pt, from, to) {
   const joined = names.join(" ").toLowerCase();
   if (joined.includes("עוקף")) return false;
   const nums = names.map((n) => n.trim()).filter((n) => /^\d{1,4}$/.test(n));
   if (nums.some((n) => n.length <= 3)) return false; // כביש ראשי ממוספר = דרך מותרת
+  // ליד הבית או היעד לא חוסמים: כביש היציאה מהיישוב עלול להיות קרוי בערבית במפה, וחסימתו יוצרת עיקוף ארוך
+  const near = (p) => p && Math.abs(pt[0] - p.lat) < 0.035 && Math.abs(pt[1] - p.lon) < 0.035;
+  if (near(from) || near(to)) return false;
   if (BYPASS_OK.some((k) => joined.includes(k))) return false;
-  if (CLOSED_NAMES.some((k) => joined.includes(k))) return true;
+  const tokens = joined.split(/[^a-z\u0590-\u05FF]+/).filter(Boolean);
+  if (CLOSED_NAMES.some((k) => tokens.some((t) => t === k || (k.length >= 4 && t.startsWith(k))))) return true;
   const [lat, lon] = pt;
   const inWestBank = lat > 31.35 && lat < 32.55 && lon > 34.95 && lon < 35.58
     && !(lat > 31.72 && lat < 31.86 && lon > 35.15 && lon < 35.28); // ירושלים מותרת
@@ -1240,7 +1244,7 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
               if (!useHwy6 && !tripBad) tripBad = pt; // לא בחרו כביש 6 = לא נוסעים בחלק שבתשלום
             }
           }
-          if (!tripBad && isClosedSegment(names, pt)) tripBad = pt;
+          if (!tripBad && isClosedSegment(names, pt, from, to)) tripBad = pt;
         }
       }
       if (!tripBad) {
