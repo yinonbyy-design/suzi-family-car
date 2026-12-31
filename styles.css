@@ -2,7 +2,7 @@
 :root{color-scheme:light;--blue:#0b5fa5;--blue-dark:#084a82;--blue-text:#084a82;--bg:#f2f6fa;--card:#fff;--input-bg:#fff;--text:#16232e;--muted:#5b6b78;--border:#d7e2ec;--red:#b3261e;--green:#1e7d32;--seg-bg:#e8eff6;--seg-active-bg:#fff;--badge-bg:#e8eff6;--chery-badge-bg:#e6f4ea;--paid-bg:#e6f4ea;--paid-border:#b7dfc2;--danger-border:#efc4c1;--sug-border:#eef3f8;--sug-active:#eef5fc;--estimate-bg:#eef5fc;--estimate-border:#c9dff2;--error-bg:#fdecea;--error-border:#f3c1bd;--banner-bg:#fff3cd;--banner-border:#e6c96a;--banner-text:#5c4a00;--love-bg:linear-gradient(135deg,#fff1f2,#fff7ed);--love-border:#fda4af;--love-text:#881337;--swap-bg:#881337;--success-bg:#e6f4ea;--success-border:#b7dfc2}
 :root[data-theme="dark"]{color-scheme:dark;--blue:#1976b8;--blue-dark:#0d3d5c;--blue-text:#8ec9f2;--bg:#0f1720;--card:#1a2633;--input-bg:#121e29;--text:#e8f1f8;--muted:#a9bdcc;--border:#33475c;--red:#ff9d97;--green:#7fd79a;--seg-bg:#243447;--seg-active-bg:#33475c;--badge-bg:#243447;--chery-badge-bg:#1d3a28;--paid-bg:#1d3a28;--paid-border:#2f5c3e;--danger-border:#6e3532;--sug-border:#2a3d50;--sug-active:#243447;--estimate-bg:#16293c;--estimate-border:#2c4a66;--error-bg:#3d1f1d;--error-border:#6e3532;--banner-bg:#3a3212;--banner-border:#7a6a25;--banner-text:#f2df9a;--love-bg:linear-gradient(135deg,#3a1f28,#3a2a18);--love-border:#8a4a58;--love-text:#ffc9d1;--swap-bg:#a63d57;--success-bg:#1d3a28;--success-border:#2f5c3e}
 html{font-size:18px}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.55;padding-bottom:96px}
+html,body{overflow-x:hidden;max-width:100%}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.55;padding-bottom:96px}
 .appbar{background:linear-gradient(135deg,var(--blue),var(--blue-dark));color:#fff;padding:20px 20px 16px;position:sticky;top:0;z-index:20}
 .appbar-title{font-size:1.55rem;font-weight:800}
 .appbar-sub{opacity:.9;font-size:.95rem;margin-top:2px}
@@ -64,7 +64,7 @@ input:focus,textarea:focus{outline:2px solid var(--blue);outline-offset:1px;bord
 .cost-preview{margin-top:18px;font-size:1.12rem;font-weight:700}
 .error{margin-top:14px;background:var(--error-bg);border:1px solid var(--error-border);color:var(--red);border-radius:12px;padding:14px 16px;font-weight:600}
 .bottom-nav{position:fixed;bottom:0;right:0;left:0;background:var(--card);border-top:1px solid var(--border);display:flex;z-index:20;padding-bottom:env(safe-area-inset-bottom)}
-.nav-btn{flex:1;border:0;background:var(--card);padding:10px 4px 12px;font-size:.92rem;cursor:pointer;font-family:inherit;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px}
+.nav-btn{flex:1;min-width:0;border:0;background:var(--card);padding:10px 4px 12px;font-size:.82rem;cursor:pointer;font-family:inherit;color:var(--muted);white-space:nowrap;display:flex;flex-direction:column;align-items:center;gap:2px}
 .nav-btn .nav-icon{font-size:1.35rem;line-height:1}
 .nav-btn.active{color:var(--blue);font-weight:800}
 .account-head{display:flex;justify-content:space-between;align-items:baseline}
@@ -116,9 +116,9 @@ input:focus,textarea:focus{outline:2px solid var(--blue);outline-offset:1px;bord
 
 .cal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
 .cal-title{font-weight:700;font-size:1.1rem}
-.cal-weekdays{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;color:var(--muted);font-size:.85rem;margin-bottom:4px}
-.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
-.cal-day{min-height:64px;border:1px solid var(--border);border-radius:10px;padding:4px;background:var(--card,var(--surface,#fff));cursor:pointer;text-align:right;font:inherit;color:inherit}
+.cal-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;color:var(--muted);font-size:.85rem;margin-bottom:4px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal-day{min-height:64px;min-width:0;overflow:hidden;border:1px solid var(--border);border-radius:10px;padding:4px;background:var(--card,var(--surface,#fff));cursor:pointer;text-align:right;font:inherit;color:inherit}
 .cal-day.empty{border:none;background:none;cursor:default}
 .cal-day.past{opacity:.45}
 .cal-day.today{outline:2px solid var(--blue-text,#2563eb);outline-offset:-2px}
