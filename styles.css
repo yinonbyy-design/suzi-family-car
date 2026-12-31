@@ -113,5 +113,3 @@ input:focus,textarea:focus{outline:2px solid var(--blue);outline-offset:1px;bord
 .clear-btn{position:absolute;left:8px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:none;border-radius:50%;background:var(--seg-bg,var(--border));color:var(--muted);font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .clear-btn:active{transform:translateY(-50%) scale(.92)}
 
-.voice-btn{position:absolute;left:48px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:none;border-radius:50%;background:var(--seg-bg,var(--border));font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
-.voice-btn.listening{background:#e5484d}
