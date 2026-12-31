@@ -994,7 +994,20 @@ function render() {
 }
 
 function renderAccounts() {
-  const html = PARTICIPANTS.map((p) => {
+  const monthName = new Date().toLocaleDateString("he-IL", { month: "long", year: "numeric" });
+  const summaryLines = PARTICIPANTS.filter((p) => !UNCHARGED.has(p)).map((p) => {
+    const total = round2(allCharges(reservations).filter((e) => e.participant === p && !e.paid)
+      .reduce((s, e) => s + e.amount, 0));
+    return `${p}: ${total > 0 ? fmtMoney(total) : "אין חוב"}`;
+  });
+  const summaryText = `סיכום חשבונות סוזי וצ׳רי — ${monthName}\n` + summaryLines.join("\n");
+  const summaryCard = `<div class="res-card"><div class="account-head"><span class="res-who">סיכום חודשי לוואטסאפ</span></div>
+    <div class="res-meta">${summaryLines.join(" · ")}</div>
+    <div class="res-actions">
+      <a class="chip-btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(summaryText)}">שליחה בוואטסאפ</a>
+      <button class="chip-btn" id="copySummaryBtn" type="button">העתקת הסיכום</button>
+    </div></div>`;
+  const html = summaryCard + PARTICIPANTS.map((p) => {
     const mine = reservations.filter((r) => r.participant === p);
     if (UNCHARGED.has(p)) {
       return `<div class="res-card"><div class="account-head"><span class="res-who">${p}</span><span class="muted">לא מחויב/ת</span></div>
@@ -1011,6 +1024,11 @@ function renderAccounts() {
     </div>`;
   }).join("");
   $("accountsList").innerHTML = html;
+  const copyBtn = $("copySummaryBtn");
+  if (copyBtn) copyBtn.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(summaryText); copyBtn.textContent = "הועתק ✓"; }
+    catch { alert(summaryText); }
+  });
   document.querySelectorAll("[data-payall]").forEach((btn) => btn.addEventListener("click", async () => {
     try {
       const sourceIds = [...new Set(allCharges(reservations)
