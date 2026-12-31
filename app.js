@@ -1241,7 +1241,7 @@ function isClosedSegment(names, pt, from, to) {
   return false;
 }
 
-async function valhallaRoute(from, to, waypoints, useHwy6) {
+async function valhallaRoute(from, to, waypoints, useHwy6, shortest) {
   const excludes = [];
   for (let iter = 0; iter < 8; iter++) {
     const body = {
@@ -1255,6 +1255,7 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
         use_tolls: useHwy6 ? 1.0 : 0.0,
         use_highways: useHwy6 ? 1.0 : 0.35,
         toll_booth_penalty: useHwy6 ? 0 : 3600,
+        ...(shortest ? { shortest: true } : {}),
       } },
     };
     if (excludes.length) body.exclude_polygons = excludes;
@@ -1312,8 +1313,12 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
 }
 
 async function bestRoute(from, to, useHwy6) {
-  const variants = [[], [SHILAT], [RIMONIM], [SHILAT, LATRUN]];
-  const results = await Promise.all(variants.map((w) => valhallaRoute(from, to, w, useHwy6).catch(() => null)));
+  // גם מסלול מהיר וגם המסלול הקצר ביותר המותר: החיוב לפי קילומטר, אז בוחרים את הקצר הנקי
+  const variants = [
+    { w: [], s: false }, { w: [SHILAT], s: false }, { w: [RIMONIM], s: false },
+    { w: [], s: true }, { w: [SHILAT], s: true },
+  ];
+  const results = await Promise.all(variants.map((v) => valhallaRoute(from, to, v.w, useHwy6, v.s).catch(() => null)));
   const clean = results.filter(Boolean);
   if (!clean.length) return null;
   clean.sort((a, b) => a.km - b.km);
