@@ -1751,3 +1751,26 @@ async function init() {
   }
 }
 init();
+
+// חיפוש קולי של יעד
+(function initVoiceSearch() {
+  const btn = $("destVoice");
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!btn || !SR) { if (btn) btn.classList.add("hidden"); return; }
+  btn.addEventListener("click", () => {
+    const rec = new SR();
+    rec.lang = "he-IL";
+    rec.interimResults = false;
+    btn.classList.add("listening");
+    rec.onresult = (e) => {
+      const text = e.results[0][0].transcript.trim();
+      const input = $("destInput");
+      input.value = text;
+      $("destClear").classList.remove("hidden");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    rec.onend = () => btn.classList.remove("listening");
+    rec.onerror = () => btn.classList.remove("listening");
+    rec.start();
+  });
+})();
