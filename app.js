@@ -1072,7 +1072,7 @@ async function nominatimSearch(q) {
 
 async function photonSearch(q) {
   const url = "https://photon.komoot.io/api/?" + new URLSearchParams({ q, limit: "8", lat: String(HOME.lat), lon: String(HOME.lon) });
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
   if (!res.ok) throw new Error("photon failed");
   const data = await res.json();
   return (data.features || [])
@@ -1117,11 +1117,11 @@ async function searchPlaces(q) {
   for (const kp of KNOWN_PLACES) {
     if (kp.match.some((m) => q.includes(m))) results.push({ ...kp, type: "place" });
   }
-  const settled = await Promise.allSettled([
-    ...queryVariants(q).map((variant) => nominatimSearch(variant)),
-    photonSearch(q),
-  ]);
-  for (const s of settled) if (s.status === "fulfilled") results.push(...s.value);
+  try { results.push(...await photonSearch(q)); } catch { /* ממשיכים למקור השני */ }
+  if (results.length < 4) {
+    const settled = await Promise.allSettled(queryVariants(q).map((variant) => nominatimSearch(variant)));
+    for (const s of settled) if (s.status === "fulfilled") results.push(...s.value);
+  }
   const ranked = rankResults(results, q);
   searchCache.set(q, ranked);
   return ranked;
