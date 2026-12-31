@@ -1250,7 +1250,7 @@ async function valhallaRoute(from, to, waypoints, useHwy6, shortest) {
         ...waypoints.map((w) => ({ lat: w.lat, lon: w.lon, type: "through" })),
         { lat: to.lat, lon: to.lon },
       ],
-      costing: "auto", units: "kilometers", language: "he-IL", alternates: 3,
+      costing: "auto", units: "kilometers", language: "he-IL", alternates: 2,
       costing_options: { auto: {
         use_tolls: useHwy6 ? 1.0 : 0.0,
         use_highways: useHwy6 ? 1.0 : 0.35,
@@ -1314,14 +1314,24 @@ async function valhallaRoute(from, to, waypoints, useHwy6, shortest) {
 
 async function bestRoute(from, to, useHwy6) {
   // גם מסלול מהיר וגם המסלול הקצר ביותר המותר: החיוב לפי קילומטר, אז בוחרים את הקצר הנקי
+  const cacheKey = [from.lat, from.lon, to.lat, to.lon].map((n) => n.toFixed(4)).join(",") + (useHwy6 ? "|6" : "");
+  try {
+    const cache = JSON.parse(localStorage.getItem("suzi-route-cache-v1") || "{}");
+    if (cache[cacheKey]) return cache[cacheKey];
+  } catch {}
   const variants = [
-    { w: [], s: false }, { w: [SHILAT], s: false }, { w: [RIMONIM], s: false },
-    { w: [], s: true }, { w: [SHILAT], s: true },
+    { w: [], s: true }, { w: [SHILAT], s: true }, { w: [SHILAT], s: false },
   ];
+  if (to.lon > 35.25 || to.lat > 32.1) variants.push({ w: [RIMONIM], s: true });
   const results = await Promise.all(variants.map((v) => valhallaRoute(from, to, v.w, useHwy6, v.s).catch(() => null)));
   const clean = results.filter(Boolean);
   if (!clean.length) return null;
   clean.sort((a, b) => a.km - b.km);
+  try {
+    const cache = JSON.parse(localStorage.getItem("suzi-route-cache-v1") || "{}");
+    cache[cacheKey] = clean[0];
+    localStorage.setItem("suzi-route-cache-v1", JSON.stringify(cache));
+  } catch {}
   return clean[0];
 }
 
@@ -1349,8 +1359,10 @@ async function estimateRoute() {
   panel.innerHTML = "מחשב מסלול בדרכים מותרות…";
   lastEstimate = null; updateCostPreview();
   const roundTrip = $("roundTrip").checked;
-  const out = await bestRoute(HOME, chosenPlace, viaHighway6);
-  const back = roundTrip ? await bestRoute(chosenPlace, HOME, viaHighway6) : null;
+  const [out, back] = await Promise.all([
+    bestRoute(HOME, chosenPlace, viaHighway6),
+    roundTrip ? bestRoute(chosenPlace, HOME, viaHighway6) : Promise.resolve(null),
+  ]);
   if (!out || (roundTrip && !back)) {
     panel.innerHTML = "⚠️ לא נמצא מסלול נקי בדרכים שיהודים נוסעים בהן ליעד הזה. אפשר להזין קילומטרים ידנית.";
     return;
