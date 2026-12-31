@@ -1196,7 +1196,7 @@ const CLOSED_NAMES = ["ein kinia","ein qiniya","bil","kharbatha","bait siera","b
 const BYPASS_OK = ["dair qeddis","deir qaddis","yabrod","dair jreer","deir jreer","الطيبة","taybeh","turmos","turmus"];
 const SHILAT = { lat: 31.9124226, lon: 35.0167958 };   // צומת שילת 446/443
 const RIMONIM = { lat: 31.9261072, lon: 35.3180562 };  // צומת רימונים 449/458
-const LATRUN = { lat: 31.8385, lon: 34.9785 };        // לטרון, כביש 3 לכיוון דרום־מערב
+const LATRUN = { lat: 31.8680, lon: 34.9920 };        // כביש 3 דרומית למודיעין, לכיוון דרום־מערב
 // מחלפי כביש 6 עיקריים (מדרום לצפון) לזיהוי כניסה/יציאה
 const HWY6_INTERCHANGES = [
   ["שורק",31.788,34.832],["נשרים",31.900,34.880],["דניאל",31.936,34.928],["בן שמן",31.977,34.934],
@@ -1250,10 +1250,10 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
         ...waypoints.map((w) => ({ lat: w.lat, lon: w.lon, type: "through" })),
         { lat: to.lat, lon: to.lon },
       ],
-      costing: "auto", units: "kilometers", language: "he-IL", alternates: 2,
+      costing: "auto", units: "kilometers", language: "he-IL", alternates: 3,
       costing_options: { auto: {
         use_tolls: useHwy6 ? 1.0 : 0.0,
-        use_highways: useHwy6 ? 1.0 : 0.85,
+        use_highways: useHwy6 ? 1.0 : 0.35,
         toll_booth_penalty: useHwy6 ? 0 : 3600,
       } },
     };
