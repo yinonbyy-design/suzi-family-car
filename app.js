@@ -269,6 +269,17 @@ async function sbFetch(path, options = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+const LS_CACHE_KEY = "suzi-cache-v1";
+function cacheSave() {
+  try { localStorage.setItem(LS_CACHE_KEY, JSON.stringify({ reservations, savedPlaces })); } catch { /* לא קריטי */ }
+}
+function cacheLoad() {
+  try {
+    const c = JSON.parse(localStorage.getItem(LS_CACHE_KEY) || "null");
+    if (c && Array.isArray(c.reservations)) reservations = c.reservations;
+    if (c && Array.isArray(c.savedPlaces)) savedPlaces = c.savedPlaces;
+  } catch { /* לא קריטי */ }
+}
 async function loadReservations() {
   if (hasDb) {
     reservations = await sbFetch("reservations?select=*&order=starts_at.asc");
@@ -276,6 +287,7 @@ async function loadReservations() {
     reservations = lsLoad();
   }
   reservations.sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+  cacheSave();
 }
 
 async function insertReservation(rec) {
@@ -315,6 +327,7 @@ async function loadSavedPlaces() {
   } else {
     savedPlaces = lsPlacesLoad();
   }
+  cacheSave();
   return savedPlaces;
 }
 async function insertSavedPlace(place) {
@@ -1674,7 +1687,13 @@ async function init() {
     banner.classList.remove("hidden");
     banner.textContent = "⚠️ מסד הנתונים לא מחובר: האפליקציה במצב מקומי לבדיקה בלבד, והשריונים נשמרים רק בטלפון הזה. כדי שכל המשפחה תראה אותם שריונים, מלאו SUPABASE_URL ו-SUPABASE_ANON_KEY בקובץ config.js (ראו README).";
   }
+  cacheLoad();
   render();
+  renderSavedPlaces();
+  const placesPromise = loadSavedPlaces().catch((e) => {
+    if (!savedPlaces.length) savedPlaces = [];
+    if (isSavedPlacesMissing(e)) savedPlaceMsg(SAVED_PLACES_MISSING_MSG, false);
+  });
   try {
     try { await loadReservations(); }
     catch (e1) { await new Promise((r) => setTimeout(r, 1000)); await loadReservations(); }
@@ -1683,14 +1702,9 @@ async function init() {
     banner.innerHTML = "⚠️ לא הצלחנו לטעון שריונים מהמסד. בדקו חיבור לאינטרנט ונסו שוב. אם זה קורה בדפדפן של סמסונג, כבו את חסימת המעקב (הגדרות הדפדפן ← פרטיות) או פתחו ב-Chrome. <button type=\"button\" id=\"retryLoad\" class=\"btn\">נסו שוב</button>";
     const rb = $("retryLoad");
     if (rb) rb.addEventListener("click", () => location.reload());
-    reservations = [];
+    if (!reservations.length) reservations = [];
   }
-  try {
-    await loadSavedPlaces();
-  } catch (e) {
-    savedPlaces = [];
-    if (isSavedPlacesMissing(e)) savedPlaceMsg(SAVED_PLACES_MISSING_MSG, false);
-  }
+  await placesPromise;
   renderSavedPlaces();
   if (hasDb && reservations.length && !("car" in reservations[0])) {
     banner.classList.remove("hidden");

@@ -1,4 +1,4 @@
-const CACHE = "suzi-v27";
+const CACHE = "suzi-v28";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "manifest.webmanifest", "icon.svg", "apple-touch-icon.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -10,11 +10,15 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   // רק קבצי האפליקציה עצמה מהמטמון; נתונים וחישובים תמיד מהרשת
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // פתיחה מיידית מהמטמון, ועדכון ברקע לפעם הבאה
   e.respondWith(
-    fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
-      return res;
-    }).catch(() => caches.match(e.request))
+    caches.match(e.request, { ignoreSearch: true }).then((cached) => {
+      const network = fetch(e.request).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        return res;
+      });
+      return cached || network;
+    })
   );
 });
