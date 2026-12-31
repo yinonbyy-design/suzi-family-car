@@ -1249,7 +1249,7 @@ async function valhallaRoute(from, to, waypoints, useHwy6, shortest) {
         ...waypoints.map((w) => ({ lat: w.lat, lon: w.lon, type: "through" })),
         { lat: to.lat, lon: to.lon },
       ],
-      costing: "auto", units: "kilometers", language: "he-IL", alternates: 2,
+      costing: "auto", units: "kilometers", language: "he-IL", alternates: shortest ? 0 : 2,
       costing_options: { auto: {
         use_tolls: useHwy6 ? 1.0 : 0.0,
         use_highways: useHwy6 ? 1.0 : 0.35,
