@@ -920,7 +920,50 @@ function resCard(r, withActions) {
   </div>`;
 }
 
+let calMonth = null;
+let calSelected = null;
+function renderCalendar() {
+  const grid = $("calGrid");
+  if (!grid) return;
+  const now = new Date();
+  if (!calMonth) calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  if (!calSelected) calSelected = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  $("calTitle").textContent = calMonth.toLocaleDateString("he-IL", { month: "long", year: "numeric" });
+  const minMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const maxMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  $("calPrev").disabled = calMonth <= minMonth;
+  $("calNext").disabled = calMonth >= maxMonth;
+  const first = new Date(calMonth.getFullYear(), calMonth.getMonth(), 1);
+  const daysInMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 0).getDate();
+  const todayKey = now.toDateString();
+  let cells = "";
+  for (let i = 0; i < first.getDay(); i++) cells += `<div class="cal-day empty"></div>`;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const day = new Date(calMonth.getFullYear(), calMonth.getMonth(), d);
+    const dayRes = reservations.filter((r) => {
+      const s = new Date(r.starts_at), e = new Date(r.ends_at);
+      return s < new Date(day.getTime() + 86400000) && e > day;
+    });
+    const tags = dayRes.map((r) => `<span class="cal-tag ${carOf(r)}">${esc(r.participant)} · ${carName(carOf(r))}</span>`).join("");
+    cells += `<button type="button" class="cal-day${day < new Date(now.getFullYear(), now.getMonth(), now.getDate()) ? " past" : ""}${day.toDateString() === todayKey ? " today" : ""}${day.toDateString() === calSelected.toDateString() ? " selected" : ""}" data-calday="${d}"><span class="cal-num">${d}</span>${tags}</button>`;
+  }
+  grid.innerHTML = cells;
+  grid.querySelectorAll("[data-calday]").forEach((b) => b.addEventListener("click", () => {
+    calSelected = new Date(calMonth.getFullYear(), calMonth.getMonth(), +b.dataset.calday);
+    renderCalendar();
+  }));
+  $("calDayTitle").textContent = calSelected.toLocaleDateString("he-IL", { weekday: "long", day: "numeric", month: "long" });
+  const selRes = reservations.filter((r) => {
+    const s = new Date(r.starts_at), e = new Date(r.ends_at);
+    return s < new Date(calSelected.getTime() + 86400000) && e > calSelected;
+  });
+  $("calDayList").innerHTML = selRes.length ? selRes.map((r) => resCard(r, false)).join("") : `<div class="muted">אין שריונים ביום הזה.</div>`;
+}
+$("calPrev").addEventListener("click", () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1); renderCalendar(); });
+$("calNext").addEventListener("click", () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); renderCalendar(); });
+
 function render() {
+  renderCalendar();
   const now = new Date();
   const upcoming = reservations.filter((r) => new Date(r.ends_at) > now);
   for (const car of ["chery", "suzi"]) {
