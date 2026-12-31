@@ -855,7 +855,7 @@ function initSavedPlaces() {
           if (!$("savedPlaceName").value.trim()) $("savedPlaceName").value = settingsChosenPlace.name || "";
           box.classList.add("hidden");
         }));
-    }, 400);
+    }, 200);
   });
   $("savedPlaceAddBtn").addEventListener("click", async () => {
     const name = $("savedPlaceName").value.trim();
@@ -1117,12 +1117,11 @@ async function searchPlaces(q) {
   for (const kp of KNOWN_PLACES) {
     if (kp.match.some((m) => q.includes(m))) results.push({ ...kp, type: "place" });
   }
-  for (const variant of queryVariants(q)) {
-    try { results.push(...await nominatimSearch(variant)); } catch { /* ממשיכים */ }
-  }
-  if (results.length < 6) {
-    try { results.push(...await photonSearch(q)); } catch { /* לא נורא */ }
-  }
+  const settled = await Promise.allSettled([
+    ...queryVariants(q).map((variant) => nominatimSearch(variant)),
+    photonSearch(q),
+  ]);
+  for (const s of settled) if (s.status === "fulfilled") results.push(...s.value);
   const ranked = rankResults(results, q);
   searchCache.set(q, ranked);
   return ranked;
@@ -1157,7 +1156,7 @@ $("destInput").addEventListener("input", (e) => {
       box.classList.add("hidden");
       estimateRoute();
     }));
-  }, 400);
+  }, 200);
 });
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".search-wrap")) $("suggestions").classList.add("hidden");
