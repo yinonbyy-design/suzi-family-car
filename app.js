@@ -1196,6 +1196,7 @@ const CLOSED_NAMES = ["ein kinia","ein qiniya","bil","kharbatha","bait siera","b
 const BYPASS_OK = ["dair qeddis","deir qaddis","yabrod","dair jreer","deir jreer","الطيبة","taybeh","turmos","turmus"];
 const SHILAT = { lat: 31.9124226, lon: 35.0167958 };   // צומת שילת 446/443
 const RIMONIM = { lat: 31.9261072, lon: 35.3180562 };  // צומת רימונים 449/458
+const LATRUN = { lat: 31.8385, lon: 34.9785 };        // לטרון, כביש 3 לכיוון דרום־מערב
 // מחלפי כביש 6 עיקריים (מדרום לצפון) לזיהוי כניסה/יציאה
 const HWY6_INTERCHANGES = [
   ["שורק",31.788,34.832],["נשרים",31.900,34.880],["דניאל",31.936,34.928],["בן שמן",31.977,34.934],
@@ -1311,7 +1312,7 @@ async function valhallaRoute(from, to, waypoints, useHwy6) {
 }
 
 async function bestRoute(from, to, useHwy6) {
-  const variants = [[], [SHILAT], [RIMONIM]];
+  const variants = [[], [SHILAT], [RIMONIM], [SHILAT, LATRUN]];
   const results = await Promise.all(variants.map((w) => valhallaRoute(from, to, w, useHwy6).catch(() => null)));
   const clean = results.filter(Boolean);
   if (!clean.length) return null;
